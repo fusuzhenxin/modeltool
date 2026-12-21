@@ -7,6 +7,7 @@
   <url><loc>https://www.modeltool.cn/pelican.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.modeltool.cn/relay.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.modeltool.cn/trace.html</loc><lastmod>2026-10-10</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://www.modeltool.cn/claude.html</loc><lastmod>2026-12-03</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.modeltool.cn/works.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.modeltool.cn/prompts.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.modeltool.cn/guide.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
@@ -19,10 +20,15 @@
   <url><loc>https://www.modeltool.cn/work.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.5</priority></url>
   <url><loc>https://www.modeltool.cn/run.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.4</priority></url>
   <url><loc>https://www.modeltool.cn/result.html</loc><lastmod>2026-09-24</lastmod><changefreq>weekly</changefreq><priority>0.4</priority></url>
-  <url><loc>https://www.modeltool.cn/login.html</loc><lastmod>2026-09-24</lastmod><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://www.modeltool.cn/points.html</loc><lastmod>2026-12-04</lastmod><changefreq>weekly</changefreq><priority>0.5</priority></url>
   <url><loc>https://www.modeltool.cn/examples.html</loc><lastmod>2026-11-08</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.modeltool.cn/proposals.html</loc><lastmod>2026-11-09</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.modeltool.cn/relays.html</loc><lastmod>2026-11-26</lastmod><changefreq>daily</changefreq><priority>0.9</priority></url>
   <url><loc>https://www.modeltool.cn/relays.html?view=stability</loc><lastmod>2026-11-26</lastmod><changefreq>daily</changefreq><priority>0.9</priority></url>
   <url><loc>https://www.modeltool.cn/stations.html</loc><lastmod>2026-11-26</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://www.modeltool.cn/relay-apply.html</loc><lastmod>2026-12-03</lastmod><changefreq>monthly</changefreq><priority>0.5</priority></url>
+  <url><loc>https://www.modeltool.cn/examples.html?id=claude-opus-5</loc><lastmod>2026-12-03</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://www.modeltool.cn/examples.html?id=gpt-5.6-sol</loc><lastmod>2026-12-03</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://www.modeltool.cn/examples.html?id=glm-5.2</loc><lastmod>2026-12-03</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://www.modeltool.cn/privacy.html</loc><lastmod>2026-12-04</lastmod><changefreq>monthly</changefreq><priority>0.5</priority></url>
 </urlset>

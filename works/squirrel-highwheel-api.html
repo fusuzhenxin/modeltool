@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>林间高轮漫游</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#203932;color:#293e34;font-family:system-ui,sans-serif}main{width:min(94vw,960px);background:#f5eedc;border:1px solid #ccc3a9;border-radius:18px;overflow:hidden;box-shadow:0 18px 60px #10251f66}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 5%}small{font:600 11px monospace;letter-spacing:.18em;color:#737b63}h1{margin:4px 0 0;font:600 clamp(22px,4vw,36px) serif;letter-spacing:.12em}canvas{display:block;width:100%;height:auto}footer{font-size:13px}button{background:#294d40;color:#fff7e3;border:0;border-radius:24px;padding:10px 23px;font:inherit;cursor:pointer}button:focus-visible{outline:3px solid #cd8333;outline-offset:3px}
+</style>
+</head>
+<body><main><header><div><small>WOODLAND STUDIES · 01</small><h1>林间高轮漫游</h1></div><small>SCIURUS<br>VELO CLUB</small></header>
+<canvas id="view" width="960" height="480" aria-label="侧面看，一只红松鼠骑着高轮自行车沿林间小路向右行进。"></canvas>
+<footer><span>骑行手记 № 01　／　林荫小径</span><button id="toggle" type="button">Ⅱ　暂停</button></footer></main>
+<script>
+const c=document.getElementById('view'),g=c.getContext('2d'),btn=document.getElementById('toggle'),tau=Math.PI*2;
+function path(d,fill,stroke,w=1){let p=new Path2D(d);if(fill){g.fillStyle=fill;g.fill(p)}if(stroke){g.strokeStyle=stroke;g.lineWidth=w;g.stroke(p)}}
+function dot(x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,tau);g.fill()}
+function line(x,y,X,Y,col,w){g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.strokeStyle=col;g.lineWidth=w;g.stroke()}
+function repeat(step,off,fn){for(let x=-(off%step)-step;x<960+step;x+=step){g.save();g.translate(x,0);fn();g.restore()}}
+function pine(x,y,h,col){path(`M${x} ${y-h} l${-h*.19} ${h*.48} l${h*.09} -5 l${-h*.18} ${h*.35} l${h*.13} -5 l${-h*.22} ${h*.3} h${h*.74} l${-h*.22} ${-h*.3} l${h*.13} 5 l${-h*.18} ${-h*.35} l${h*.09} 5 Z`,col)}
+const ink='#344039',gold='#bc9864',fur='#b75531';
+function wheel(x,y,r,a){g.save();g.translate(x,y);g.rotate(a);for(let i=0,n=r>50?28:16;i<n;i++){let b=i*tau/n;line(0,0,Math.cos(b)*(r-4),Math.sin(b)*(r-4),'#818573',1.3)}g.beginPath();g.arc(0,0,r-3,0,tau);g.strokeStyle=ink;g.lineWidth=6;g.stroke();g.beginPath();g.arc(0,0,r-6,0,tau);g.strokeStyle=gold;g.lineWidth=2;g.stroke();dot(r-6,0,2.2,'#fff2bf');dot(0,0,6,ink);g.restore()}
+function leg(a,back){let x=554+31*Math.cos(a),y=291+31*Math.sin(a),col=back?'#87452e':fur;
+line(554,291,x,y,back?'#777765':gold,5);line(x-8,y+2,x+8,y+2,ink,5);
+path(`M510 174 Q548 178 ${542+(x-554)*.45} ${211+(y-291)*.4} Q${543+(x-554)*.5} 238 ${x-5} ${y-4}`,null,col,back?11:14);
+line(x-6,y-5,x+5,y-3,back?'#683e2b':'#83452b',7)}
+function draw(a){let s=111*a;
+let sky=g.createLinearGradient(0,0,0,400);sky.addColorStop(0,'#d7e6d8');sky.addColorStop(1,'#fff0c9');g.fillStyle=sky;g.fillRect(0,0,960,480);dot(745,74,39,'#fff2c7');
+repeat(320,s*.13,()=>{path('M0 232 Q80 146 162 198 T320 232 V360 H0Z','#b3c8b1');pine(83,295,170,'#aec4ad');pine(112,298,125,'#aec4ad')});
+repeat(240,s*.32,()=>{pine(44,355,226,'#86a58e');pine(104,357,172,'#95af94');pine(192,356,215,'#89a790')});
+repeat(300,s*.62,()=>{pine(24,374,272,'#668b76');pine(251,375,163,'#779980');path('M0 352 Q65 333 150 353 T300 352 V399 H0Z','#82966e')});
+g.fillStyle='#d9bc8b';g.fillRect(0,390,960,90);
+repeat(180,s,()=>{path('M0 389 Q43 381 91 390 T180 389 V394 H0Z','#a3a275');for(let i=0;i<16;i++){let x=(i*67)%180,y=399+i*41%77;line(x,y,x+3+i%9,y-1,'#be9f74',1.6)}path('M28 390 q-2 -9 -7 -11 q8 2 10 9 q0 -9 6 -12 l-3 14Z','#758861')});
+g.fillStyle='#735f432a';g.beginPath();g.ellipse(469,404,151,7,0,0,tau);g.fill();
+wheel(377,365,37,a*3);wheel(554,291,111,a);
+path('M377 365 Q405 358 421 303 Q446 213 504 202 L525 196',null,ink,7);
+path('M554 291 L525 181 Q521 163 538 160 L562 158',null,ink,7);
+line(553,285,528,187,gold,2);line(502,201,497,187,ink,6);path('M477 186 Q492 180 518 185 Q521 193 492 194 Q480 194 477 186Z','#513d30');
+leg(a+Math.PI,true);
+path('M501 178 C478 190 453 178 435 159 C410 135 377 142 357 113 C333 80 355 43 386 49 C411 53 420 77 409 92 C411 75 395 67 385 74 C367 90 394 102 417 105 C457 109 475 135 481 151 Q494 165 506 159Z',fur,'#85452d',2);
+path('M363 104 Q344 75 366 59 Q383 48 399 63 Q372 52 366 77 Q361 94 383 109 Q412 123 435 124 Q393 122 363 104Z','#dc8950');
+path('M475 169 Q470 150 489 134 Q504 120 514 100 Q526 91 541 106 Q549 120 537 135 Q527 150 527 166 Q532 186 505 187 Q481 190 475 169Z',fur,'#88482f',2);
+path('M536 116 Q545 127 530 145 Q521 159 522 169 Q508 161 513 148Z','#eed0a1');
+path('M512 109 Q507 101 511 86 L508 69 Q519 74 525 87 Q532 82 536 85 L540 67 Q549 80 546 91 Q553 96 555 104 L566 110 Q569 117 554 121 Q531 133 516 119Z',fur,'#88482f',2);
+path('M514 78 L521 90 L515 94Z','#e79a71');path('M552 111 Q563 108 565 114 Q560 124 542 122Z','#f0c89a');dot(546,102,3.6,'#302e27');dot(547,101,1,'#fff');dot(565,111,2.8,ink);
+path('M524 129 Q529 148 543 151 L557 157',null,'#87432b',8);
+path('M518 131 Q519 150 534 156 L552 161',null,fur,10);line(550,161,557,160,'#73412c',7);
+leg(a,false);dot(554,291,4,gold)}
+let angle=0,last=0,on=true;function frame(t){if(on&&last)angle+=(t-last)*.001*1.65;last=t;draw(angle);requestAnimationFrame(frame)}g.lineCap='round';g.lineJoin='round';btn.onclick=()=>{on=!on;last=0;btn.textContent=on?'Ⅱ　暂停':'▷　继续'};document.addEventListener('visibilitychange',()=>last=0);requestAnimationFrame(frame);
+</script></body></html>

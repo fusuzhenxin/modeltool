@@ -223,6 +223,32 @@ const Engine = {
   }
 };
 
+/* Optional member rewards never block anonymous detection or store API credentials. */
+const MemberRewards = (()=>{
+  let active=null,auth=null,version=0;
+  async function request(path,method='GET',body){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1500);
+    try{const response=await fetch('/api/member/'+path,{method,credentials:'same-origin',cache:'no-store',keepalive:true,signal:controller.signal,
+      headers:{'Content-Type':'application/json',...(auth?.csrf?{'X-Member-CSRF':auth.csrf}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+      if(!response.ok)throw Error('reward unavailable');return await response.json();
+    }finally{clearTimeout(timer);}
+  }
+  async function begin(task_id,kind,required_successes=3){
+    if(active?.task_id===task_id)return active;
+    const attempt=++version;active=null;
+    try{const current=await request('session');if(attempt!==version||!current.authenticated)return null;auth=current;
+      const ticket=await request('tests/start','POST',{task_id,kind,required_successes});if(attempt!==version)return null;active={task_id,id:ticket.id};return active;
+    }catch{return null;}
+  }
+  function headers(){return active?{'X-Member-Test':active.id}:{};}
+  async function finish(task_id){
+    if(!active||active.task_id!==task_id)return;
+    const ticket=active;active=null;
+    try{const result=await request('tests/'+ticket.id+'/complete','POST',{});if(result.points&&typeof UI!=='undefined')UI.toast('测试完成，+'+result.points+' 积分');}catch{}
+  }
+  return {begin,headers,finish};
+})();
+
 const Api = {
   temperatureNotice: "接口不支持 temperature，已省略该参数并使用模型默认采样设置；本次不保证 temperature=0。",
   completionTokensNotice: "接口不支持 max_tokens，已改用 max_completion_tokens，输出上限数值保持不变。",
@@ -237,6 +263,23 @@ const Api = {
   },
   compatibilityNotes(state) {
     return [state.omitted ? Api.temperatureNotice : "", state.completionTokens ? Api.completionTokensNotice : ""].filter(Boolean);
+  },
+  upstreamErrorDetail(data, apiKey = "") {
+    if (!data || typeof data !== "object" || Array.isArray(data)) return "";
+    const error = data.error;
+    const message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : typeof data.message === "string" ? data.message : "";
+    if (!message.trim() || /<!doctype|<(?:html|head|body|script)\b/i.test(message)) return "";
+    const redact = (value) => {
+      let text = String(value);
+      if (apiKey) text = text.split(apiKey).join("[redacted]");
+      return text.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "[redacted]")
+        .replace(/(\bbearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[redacted]").replace(/\s+/g, " ").trim();
+    };
+    const code = typeof error?.code === "string" ? redact(error.code).slice(0, 80) : "";
+    const cause = redact(message).slice(0, 1500);
+    const explanation = code === "model_not_found" && /no available channel|无可用渠道|没有可用渠道/i.test(cause)
+      ? "所选模型在当前密钥分组下没有可用渠道。上游信息：" : "";
+    return (code ? "[" + code + "] " : "") + explanation + cause;
   },
   rejectsParameter(result, parameter) {
     if (![400, 422].includes(result.status)) return false;
@@ -418,7 +461,7 @@ const Api = {
         upstream = await fetch(Api.proxyUrl(), {
           method: "POST",
           signal: arguments[0].signal,
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...MemberRewards.headers() },
           body: JSON.stringify({ baseUrl, apiKey, payload: request, ...(long ? { streamResponse: true } : {}) })
         });
       } catch (err) {
@@ -440,6 +483,10 @@ const Api = {
       if (response.status === 400 && /reasoning/i.test(String(messageEarly)) && payload.reasoning_effort) {
         throw Object.assign(new Error(String(messageEarly)), { reasoningRejected: true });
       }
+      const upstreamDetail = Api.upstreamErrorDetail(data, apiKey);
+      if ([502, 503, 504].includes(response.status) && upstreamDetail && !text.includes("FUNCTION_INVOCATION_TIMEOUT")) {
+        throw new Error("接口返回 " + response.status + "：" + upstreamDetail);
+      }
       const stopped = UI.platformStop(response.status, text);
       if (stopped) throw new Error(stopped);
       if ([502, 503, 504].includes(response.status)) throw new Error("中转站或转发链路返回 " + response.status + "，可能是上游繁忙、等待超时或连接中断。请稍后手动重试。");
@@ -453,9 +500,15 @@ const Api = {
     const content = anthropic
       ? Api.messageText((data && data.content) || [])
       : Api.messageText((data && data.choices && data.choices[0] && ((data.choices[0].message && data.choices[0].message.content) || data.choices[0].text)) || "");
+    if (arguments[0].requireComplete && (data?.stop_reason === "max_tokens" || data?.choices?.[0]?.finish_reason === "length")) {
+      throw Object.assign(new Error("接口输出被截断，本次回答未用于指纹分析。请检查输出上限后手动重试。"), { code: "output_exhausted" });
+    }
     if (!String(content).trim()) {
       const exhausted = data?.stop_reason === "max_tokens" || data?.choices?.[0]?.finish_reason === "length";
-      throw Object.assign(new Error(exhausted ? "输出额度已耗尽，未生成文本答案；请提高单次输出 Token 上限后重试。" : "接口没有返回回答"), { code: exhausted ? "output_exhausted" : "empty_response" });
+      const exhaustedMessage = limit === 0
+        ? "接口达到自身的输出 Token 上限，未返回文本答案。本站未设置输出长度限制，请检查模型或中转站的输出与推理设置后手动重试。"
+        : `已达到本次 ${limit} Token 的输出上限，接口未返回文本答案。请提高单次输出 Token 上限后手动重试。`;
+      throw Object.assign(new Error(exhausted ? exhaustedMessage : "接口没有返回回答"), { code: exhausted ? "output_exhausted" : "empty_response" });
     }
     return String(content).trim();
   },

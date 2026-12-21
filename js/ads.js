@@ -1,6 +1,8 @@
 /* Shared advertising placements. Only render ads supplied by the public backend. */
 const Ads = {
   slots: {
+    intro_card: { label: "首屏品牌卡片", count: 1 },
+    intro_banner: { label: "页首品牌长条", count: 1 },
     masthead: { label: "顶部通栏", count: 1 },
     banner: { label: "首屏横幅", count: 1 },
     hero: { label: "赞助商", count: 5 },
@@ -25,6 +27,21 @@ const Ads = {
     const records = typeof PublicData !== "undefined" ? PublicData.ads || [] : [];
     return records.filter((record) => !record.demo && (slot === "left" ? ["left", "dock"].includes(record.placement) : record.placement === slot) && Ads.safeUrl(record.link)).slice(0, Ads.slots[slot].count);
   },
+  promotion(slot, record, escapeText) {
+    const esc = escapeText || UI.esc;
+    record = record === undefined ? Ads.records(slot)[0] : record;
+    const paid = record && Ads.safeUrl(record.link) ? record : null;
+    const image = paid?.image && Ads.safeUrl(paid.image, true);
+    const mark = image
+      ? `<img class="sponsor-mark" src="${esc(image)}" alt="" width="40" height="40" decoding="async">`
+      : '<span class="sponsor-mark sponsor-mark--empty" aria-hidden="true">＋</span>';
+    const title = paid ? paid.title : "赞助位招租";
+    const description = paid ? paid.description || "欢迎了解赞助商服务" : slot === "intro_banner" ? "页首品牌长条 · 展示你的品牌与服务" : "首屏品牌卡片 · 期待你的品牌入驻";
+    const destination = paid ? ` target="_blank" rel="noopener noreferrer sponsored" data-ad-zone="${slot}"${Ads.tracking(paid, esc)}` : "";
+    return `<a class="sponsor-creative${paid ? "" : " sponsor-creative--vacant"}" href="${esc(paid ? Ads.safeUrl(paid.link) : "cooperate.html")}"${destination} aria-label="${esc(title)} · ${paid ? "查看赞助商" : "联系赞助合作"}">
+      ${mark}<span class="sponsor-copy"><span class="sponsor-title"><strong>${esc(title)}</strong><span class="sponsor-disclosure">${paid ? "广告" : "广告位"}</span></span><span class="sponsor-description">${esc(description)}</span></span>${paid ? "" : '<span class="sponsor-go">联系赞助 ↗</span>'}
+    </a>`;
+  },
   card(record, index, kind, escapeText, priority = false) {
     const esc = escapeText || UI.esc;
     const tones = ["blue", "violet", "teal", "amber"];
@@ -36,10 +53,12 @@ const Ads = {
       ? `<img class="ad-creative-image" src="${esc(image)}" alt="${esc(record.title)}" loading="${priority ? "eager" : "lazy"}"${priority ? ' fetchpriority="high"' : ""} decoding="async">`
       : `<div class="ad-art" aria-hidden="true"><span class="ad-art-grid"></span><span class="ad-art-orbit"></span><b>${esc(record.mark || record.title.slice(0, 2))}</b><small>PARTNER</small></div>`;
     return `<a class="ad-creative ad-creative--${kind} ad-tone-${tone}${image ? " ad-has-image" : ""}" href="${esc(href)}"${target}${Ads.tracking(record, esc)}>
-      ${media}<div class="ad-copy"><div class="ad-brand"><strong>${esc(record.title)}</strong><span class="ad-tag">赞助</span></div>${record.headline && kind !== "card" ? `<p class="ad-headline">${esc(record.headline)}</p>` : ""}${record.description ? `<p class="ad-description">${esc(record.description)}</p>` : ""}${kind === "card" ? "" : `<span class="ad-cta">${kind === "floating" ? "访问站点" : "查看详情"}<span aria-hidden="true">↗</span></span>`}</div>
+      ${media}<div class="ad-copy"><div class="ad-brand"><strong>${esc(record.title)}</strong><span class="ad-tag">赞助</span></div>${record.headline && kind !== "card" ? `<p class="ad-headline">${esc(record.headline)}</p>` : ""}${record.description ? `<p class="ad-description">${esc(record.description)}</p>` : ""}</div>
     </a>`;
   },
   zone(slot) {
+    // These two placements stay inside the page introduction, with a vacancy fallback.
+    if (["intro_card", "intro_banner"].includes(slot)) return "";
     const records = Ads.records(slot);
     if (!records.length) return "";
     const label = Ads.slots[slot].label;
@@ -86,7 +105,11 @@ const Ads = {
     const main = document.querySelector("#app > main.page");
     if (!main) return;
     document.querySelectorAll("#app [data-ad-zone], #app .ad-rail, #app [data-ad-tools]").forEach((node) => node.remove());
-    if (page === "cooperate") return;
+    document.querySelectorAll("#app [data-sponsor-slot]").forEach((node) => {
+      const slot = node.dataset.sponsorSlot;
+      if (["intro_card", "intro_banner"].includes(slot)) node.innerHTML = Ads.promotion(slot);
+    });
+    if (page === "cooperate" || page === "login") return;
     const center = main.querySelector(".container");
     if (!center) return;
     // Keep page content outside advertising containers so cosmetic filters only hide ads.

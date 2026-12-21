@@ -87,6 +87,49 @@ class PublicPagesTests(unittest.TestCase):
             self.assertIn("https://www.modeltool.cn" + suffix, urls)
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def test_sitemap_covers_new_canonical_pages_date_archives_and_examples(self):
+        root = ET.fromstring(self.client.get('/sitemap.xml').content)
+        ns = {'s': 'http://www.sitemaps.org/schemas/sitemap/0.9'}
+        entries = {node.findtext('s:loc', namespaces=ns): node for node in root}
+        expected = ['/relay-apply.html', '/proposals.html', '/relays.html?date=' + day(),
+                    '/examples.html?id=claude-opus-5', '/examples.html?id=gpt-5.6-sol', '/examples.html?id=glm-5.2']
+        for path in expected:
+            self.assertIn('https://www.modeltool.cn' + path, entries)
+            self.assertTrue(entries['https://www.modeltool.cn' + path].findtext('s:lastmod', namespaces=ns))
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertIn('href="https://www.modeltool.cn' + path + '"', response.text)
+        self.assertEqual(self.client.get('/examples.html?id=missing').status_code, 404)
+
+    def test_search_engine_verification_routes_serve_only_known_public_files(self):
+        from backend.indexing import KEY
+        for path in ('/indexnow-key.txt', '/' + KEY + '.txt'):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.text.strip(), KEY)
+            self.assertIn('text/plain', response.headers['content-type'])
+        self.assertEqual(self.client.get('/BingSiteAuth.xml').status_code, 200)
+        for path in ('/encryption.key', '/setup.token', '/private.txt', '/backend/indexing.py', '/indexnow-state.json'):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+
+    def test_public_proposal_details_are_discoverable_and_hidden_discussions_are_private(self):
+        with self.db.connect(write=True) as con:
+            for ident, visible in [('visible-proposal', True), ('hidden-proposal', False)]:
+                data = {'name': ident, 'description':'公开提案描述 <script>', 'status':'collecting', 'visible':visible}
+                con.execute('INSERT INTO proposals VALUES(?,?,?,?,?)', (ident,ident+'.example',json.dumps(data),1000,1001))
+            con.execute('INSERT INTO proposal_comments VALUES(?,?,?,?,?,?,?)', ('public-comment','visible-proposal','访客','公开讨论',0,1,1002))
+            con.execute('INSERT INTO proposal_comments VALUES(?,?,?,?,?,?,?)', ('hidden-comment','visible-proposal','访客','隐藏讨论秘密',0,0,1003))
+        sitemap = self.client.get('/sitemap.xml').text
+        self.assertIn('/proposals.html?id=visible-proposal', sitemap)
+        self.assertNotIn('hidden-proposal', sitemap)
+        detail = self.client.get('/proposals.html?id=visible-proposal')
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn('href="https://www.modeltool.cn/proposals.html?id=visible-proposal"', detail.text)
+        self.assertIn('公开讨论', detail.text)
+        self.assertNotIn('隐藏讨论秘密', detail.text)
+        self.assertIn('&lt;script&gt;', detail.text)
+        self.assertEqual(self.client.get('/proposals.html?id=hidden-proposal').status_code, 404)
+
     def test_user_text_cannot_inject_html_or_structured_data(self):
         name = '站点</script><script>alert(1)</script>\\1'
         self.site("visible", name, "public.example", True)

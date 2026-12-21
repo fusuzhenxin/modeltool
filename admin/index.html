@@ -6,28 +6,43 @@
   <meta name="robots" content="noindex,nofollow">
   <title>运营后台 · ModelTool</title>
   <link rel="icon" href="/assets/favicon-32.png">
-  <link rel="stylesheet" href="/admin/admin.css?v=20261127-grouped-plans">
-  <script src="/admin/keys.js?v=20261120-key-model-routing" defer></script>
-  <script src="/admin/select.js?v=20261127-keep-multi-open" defer></script>
-  <script src="/admin/executions.js?v=20261127-grouped-plans" defer></script>
-  <script src="/admin/schedules.js?v=20261127-grouped-plans" defer></script>
-  <script src="/admin/bulk.js?v=20261123-sample-exclusions" defer></script>
-  <script src="/admin/models.js?v=20261120-key-model-routing" defer></script>
-  <script src="/js/report-quality.js?v=0.2.5" defer></script>
-  <link rel="stylesheet" href="/css/fingerprint-report.css?v=20261124-results">
-  <script src="/js/token-trace.js?v=20261127" defer></script>
-  <script src="/js/site-report.js?v=20261127-fingerprints" defer></script>
-  <link rel="stylesheet" href="/css/ads.css?v=20261124-content-isolation">
-  <script src="/js/ads.js?v=20261124-ad-priority" defer></script>
-  <script src="/admin/ad-analytics.js?v=20261125-sponsor-portal" defer></script>
-  <script src="/admin/ad-ops.js?v=20261127-booking-visibility" defer></script>
-  <script src="/admin/ads.js?v=20261124-sponsors" defer></script>
-  <script src="/admin/sponsors.js?v=20261125-sponsor-portal" defer></script>
-  <script src="/admin/applications.js?v=20261125-smtp-notifications" defer></script>
-  <script src="/admin/mail.js?v=20261125-smtp-notifications" defer></script>
-  <link rel="stylesheet" href="/admin/station-traffic.css?v=20261127-station-ranking">
-  <script src="/admin/station-traffic.js?v=20261127-station-ranking" defer></script>
-  <script src="/admin/admin.js?v=20261127-grouped-plans" defer></script>
+  <link rel="stylesheet" href="/admin/admin.css?v=20261217-all">
+  <template id="admin-assets">
+    <script src="/admin/keys.js?v=20261217-all" data-pages="stations proposals"></script>
+    <script src="/admin/select.js?v=20261217-all" data-pages="*"></script>
+    <script src="/admin/executions.js?v=20261217-all" data-pages="dashboard jobs schedules stations"></script>
+    <script src="/admin/schedules.js?v=20261217-all" data-pages="dashboard jobs schedules stations"></script>
+    <script src="/admin/bulk.js?v=20261217-all" data-pages="dashboard jobs reports schedules stations proposals announcements"></script>
+    <script src="/admin/models.js?v=20261217-all" data-pages="stations proposals"></script>
+    <script src="/js/report-quality.js?v=20261217-all" data-pages="reports report-detail"></script>
+    <link rel="stylesheet" href="/css/fingerprint-report.css?v=20261217-all" data-pages="report-detail">
+    <script src="/js/token-trace.js?v=20261217-all" data-pages="report-detail"></script>
+    <script src="/js/site-report.js?v=20261217-all" data-pages="report-detail"></script>
+    <link rel="stylesheet" href="/css/ads.css?v=20261217-all" data-pages="ads sponsors">
+    <script src="/js/ads.js?v=20261217-all" data-pages="ads sponsors"></script>
+    <script src="/admin/ad-analytics.js?v=20261217-all" data-pages="ads ad-analytics sponsors members lottery"></script>
+    <script src="/admin/ad-ops.js?v=20261217-all" data-pages="ads"></script>
+    <script src="/admin/ads.js?v=20261217-all" data-pages="ads sponsors"></script>
+    <script src="/admin/sponsors.js?v=20261217-all" data-pages="sponsors"></script>
+    <script src="/admin/applications.js?v=20261217-all" data-pages="applications mail"></script>
+    <script src="/admin/mail.js?v=20261217-all" data-pages="mail"></script>
+    <link rel="stylesheet" href="/admin/station-traffic.css?v=20261217-all" data-pages="station-traffic test-usage">
+    <script src="/admin/station-traffic.js?v=20261217-all" data-pages="station-traffic"></script>
+    <link rel="stylesheet" href="/css/announcements.css?v=20261217-all" data-pages="announcements">
+    <link rel="stylesheet" href="/admin/announcements.css?v=20261217-all" data-pages="announcements">
+    <script src="/js/announcements.js?v=20261217-all" data-pages="announcements"></script>
+    <script src="/admin/announcements.js?v=20261217-all" data-pages="announcements"></script>
+    <link rel="stylesheet" href="/css/member-center.css?v=20261217-all" data-pages="members">
+    <link rel="stylesheet" href="/admin/members.css?v=20261217-all" data-pages="members lottery">
+    <script src="/js/reward-card.js?v=20261217-all" data-pages="members"></script>
+    <script src="/admin/members.js?v=20261217-all" data-pages="members"></script>
+    <link rel="stylesheet" href="/admin/lottery.css?v=20261217-all" data-pages="lottery">
+    <script src="/admin/lottery.js?v=20261217-all" data-pages="lottery"></script>
+    <script src="/admin/test-usage.js?v=20261217-all" data-pages="test-usage"></script>
+    <link rel="stylesheet" href="/admin/share-stats.css?v=20261220-stats" data-pages="share-stats">
+    <script src="/admin/share-stats.js?v=20261220-stats" data-pages="share-stats"></script>
+  </template>
+  <script src="/admin/admin.js?v=20261220-stats" defer></script>
 </head>
 <body>
   <div id="admin-app"><div class="loading-screen">正在连接运营后台…</div></div>

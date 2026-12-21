@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>熊猫骑独轮车</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;min-height:100vh;background:#f4efd9;color:#243f37;font:15px system-ui,sans-serif;display:grid;place-items:center}
+  main{width:min(100%,900px);padding:clamp(12px,3vw,32px)}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+  h1{font-size:clamp(18px,4vw,28px);margin:0;letter-spacing:.04em}
+  button{border:1px solid currentColor;border-radius:22px;padding:8px 16px;font:inherit;background:transparent;color:inherit;cursor:pointer}
+  button:focus-visible{outline:3px solid #bd674c;outline-offset:3px}
+  canvas{display:block;width:100%;height:auto;aspect-ratio:680/400;border-radius:16px}
+</style>
+<main>
+  <header><h1>熊猫骑独轮车</h1><button type="button" id="play">暂停</button></header>
+  <canvas width="680" height="400" role="img" aria-label="熊猫骑独轮车的循环动作参考动画">熊猫骑独轮车</canvas>
+</main>
+<script>
+"use strict";
+const canvas = document.querySelector("canvas");
+const pen = canvas.getContext("2d");
+const turn = Math.PI * 2;
+function oval(x, y, rx, ry, fill, tilt = 0) {
+  pen.beginPath();
+  pen.ellipse(x, y, rx, ry, tilt, 0, turn);
+  pen.fillStyle = fill;
+  pen.fill();
+}
+function path(shape, fill, stroke, width = 1) {
+  const curve = new Path2D(shape);
+  if (fill) { pen.fillStyle = fill; pen.fill(curve); }
+  if (stroke) { pen.lineWidth = width; pen.strokeStyle = stroke; pen.stroke(curve); }
+}
+
+const ink = "#253e3a", cream = "#fff6df", vermilion = "#c15d43";
+function bamboo(x, base, height) {
+  pen.save(); pen.translate(x, base); pen.scale(height/180, height/180);
+  path("M0 2Q8 -82 18 -178", null, "#78a78c", 5);
+  for(let n=1;n<5;n++) {
+    const y=-35*n, bx=n*3;
+    path(`M${bx-2} ${y} l7 1`,null,"#bfd2aa",2);
+    const side = n%2 ? 1 : -1;
+    pen.save(); pen.translate(bx,y); pen.scale(side,1);
+    path("M0 0Q20 -5 32 -31Q11 -22 0 0Z", "#8cb197");
+    path("M4 -3Q21 3 38 -5Q21 -10 4 -3Z", "#8cb197");
+    pen.restore();
+  }
+  pen.restore();
+}
+function pawAndPedal(angle, near) {
+  const x = 341+29*Math.cos(angle), y = 301+29*Math.sin(angle);
+  const kneeX = (near ? 330 : 350) + (301-y)*.5;
+  path(`M${near?326:355} 222 Q${kneeX+28} ${(y+220)/2} ${x} ${y-7}`,null, near ? ink : "#587269", 16);
+  path(`M341 301 L${x} ${y}`,null,near ? vermilion : "#879884",5);
+  path(`M${x-10} ${y}h22`,null,"#80553c",5);
+  oval(x+2,y-6,13,6,near ? ink : "#50665d");
+}
+function draw(seconds) {
+  const angle = seconds * 2.25;
+  const traveled = angle*62;
+  pen.fillStyle = "#edeed8"; pen.fillRect(0,0,680,400);
+  oval(546,84,37,37,"#efbd80");
+  path("M0 245Q72 178 137 200T285 163Q336 141 405 191T544 173T680 161V371H0Z","#c3d5b9");
+  path("M0 275Q100 223 175 252T340 218T515 242T680 207V379H0Z","#abc9ad");
+  for(let n=-1;n<7;n++) {
+    const base=n*139 - (traveled*.28)%139;
+    bamboo(base,310,132); bamboo(base+25,310,86);
+  }
+  path("M0 327Q144 308 288 323T680 314V400H0Z","#d8d8ad");
+  path("M0 363H680",null,"#859d77",2);
+  for(let n=-1;n<11;n++) {
+    const x = n*78-traveled%78;
+    path(`M${x} 374 l14 -1`,null,"#adb28b",3);
+  }
+  oval(341,364,68,5,"#9ead8b");
+  pen.save(); pen.translate(341,301); pen.rotate(angle);
+  for(let i=0;i<12;i++) {
+    pen.rotate(turn/12);
+    path("M0 0L0 -59",null,"#91a28b",1.7);
+  }
+  pen.beginPath(); pen.arc(0,0,62,0,turn); pen.strokeStyle=ink; pen.lineWidth=7; pen.stroke();
+  path("M0 -58 A58 58 0 0 1 29 -50",null,"#d58254",3.5);
+  pen.restore();
+  pawAndPedal(angle+Math.PI,false);
+  path("M341 301L332 233M341 301L346 234",null,vermilion,5);
+  path("M322 232Q339 238 357 229",null,ink,8);
+  pen.save(); pen.translate(341,228); pen.rotate(.06*Math.sin(angle)); pen.translate(-341,-228);
+  oval(340,200,32,31,ink); oval(343,195,23,25,cream);
+  // Separate the outstretched paws from the dark ears.
+  const sway=8*Math.sin(angle);
+  path(`M321 182 Q297 ${185+sway} 274 ${171+sway}`,null,ink,13);
+  path(`M365 178 Q392 ${172-sway} 413 ${160-sway}`,null,ink,13);
+  oval(313,124,12,13,ink,-.25); oval(370,123,12,13,ink,.25);
+  oval(342,145,36,31,ink); oval(342,145,33.5,29,cream);
+  oval(329,144,9,12,ink,.55); oval(357,144,9,12,ink,-.55);
+  oval(331,142,2.4,2.4,cream); oval(357,142,2.4,2.4,cream);
+  path("M337 154Q343 151 349 154L344 159Q341 159 337 154Z",ink);
+  path("M343 159Q342 165 336 163M343 159Q346 165 351 161",null,ink,1.6);
+  path("M320 174Q343 185 362 172",null,vermilion,7);
+  path("M323 175Q302 173 297 182L279 176Q294 190 309 186Z",vermilion);
+  pen.restore();
+  oval(341,301,6,6,ink);
+  pawAndPedal(angle,true);
+}
+let elapsed = 0;
+let last = 0;
+let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+let frameId;
+const button = document.querySelector("#play");
+function frame(time) {
+  if (playing && last) elapsed += Math.min(time - last, 80) / 1000;
+  last = time;
+  draw(elapsed);
+  if (playing) frameId = requestAnimationFrame(frame);
+}
+function resize() {
+  const width = Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 2));
+  if (!width) return;
+  canvas.width = width;
+  canvas.height = Math.round(width * 400 / 680);
+  pen.setTransform(width / 680, 0, 0, canvas.height / 400, 0, 0);
+  pen.lineCap = "round";
+  pen.lineJoin = "round";
+  draw(elapsed);
+}
+button.addEventListener("click", () => {
+  playing = !playing;
+  last = 0;
+  cancelAnimationFrame(frameId);
+  button.textContent = playing ? "暂停" : "继续";
+  if (playing) frameId = requestAnimationFrame(frame);
+});
+button.textContent = playing ? "暂停" : "继续";
+new ResizeObserver(resize).observe(canvas);
+resize();
+if (playing) frameId = requestAnimationFrame(frame);
+</script>
+</html>

@@ -56,7 +56,7 @@ const Probe = {
     try {
       response = await fetch(Probe.proxyUrl(), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(typeof MemberRewards!=="undefined"?MemberRewards.headers():{}) },
         body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload })
       });
     } catch (err) {

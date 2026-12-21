@@ -9,6 +9,15 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/report-quality.js"),
 const renderer = vm.runInContext("SiteReport", ctx);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
 
+test("截图中的同名 94.30% 结果在报告主体展示指纹相符", () => {
+  const trace = {kind:'trace',claimed:'gpt-6.1-sol',prediction:'gpt-6.1-sol',prediction_name:'GPT-6.1 Sol',known:true,method:'api',used_outputs:3,probability:.943,runner_up:.0417,engine:'modeltrace-v6',decision:'accept',accepted_model:'gpt-6.1-sol'};
+  const html = renderer.trace(trace,esc,{model:'gpt-6.1-sol'});
+  assert.match(html,/fingerprint-consistent/);
+  assert.match(html,/指纹相符/);
+  assert.match(html,/94.30/);
+  assert.doesNotMatch(html,/fingerprint-related|fingerprint-mismatch/);
+});
+
 test("原版试题明细展示打乱后的选项和正确答案，并转义题干与代码", () => {
   const html = renderer.render([{kind:"code", name:"代码能力测试", score:0, count:1, difficulty:"hard", judgement:{title:"发现明显降智问题"}, items:[{stem:"<img src=x onerror=alert(1)>", code:"<script>code</script>", options:["<b>A</b>","B","C","D"], choice:null, answer:1, correct:false, explain:"比较 < 运算"}]}], esc);
   assert.match(html, /0 \/ 1 题正确 · 困难/);
@@ -61,6 +70,19 @@ function publicReport(item) {
   vm.runInContext(source.slice(source.indexOf("function relayLevel("), source.indexOf("const Pages =")), page);
   return page.relayPublicDetail(item);
 }
+
+test('新版归因与旧门槛分开，近亲自匹配单列原因且不显示绿色相符',()=>{
+  const common={kind:'trace',claimed:'m',prediction:'m',known:true,engine:'modeltrace-v6',decision:'accept',accepted_model:'m',probability:.67,runner_up:.25,used_outputs:3,method:'api'};
+  assert.match(renderer.trace(common,esc,{model:'m'}),/fingerprint-consistent/);
+  const related={...common,claimed:'gpt-6-astra',prediction:'gpt-6.1-sol',accepted_model:'gpt-6.1-sol',prediction_name:'GPT-6.1 Sol',probability:.903,runner_up:.091};
+  const html=renderer.trace(related,esc,{model:'gpt-6-astra'});
+  assert.match(html,/fingerprint-related/);
+  assert.match(html,/指纹相近/);
+  assert.match(html,/现有方法难以可靠区分这两个型号/);
+  assert.doesNotMatch(html,/fingerprint-consistent|fingerprint-mismatch/);
+  const rejected=renderer.trace({...common,decision:'reject',accepted_model:null,reject_reason:'outside_library_or_incompatible'},esc,{model:'m'});
+  assert.match(rejected,/未知或库外来源的可能性偏高/);
+});
 
 test("公开报告集中展示结论、统计与参数，保留全部检查证据并转义文本", () => {
   const html = publicReport({ id: "qa", domain: "relay.example", stationName: "测试站", model: "gpt-4.1", time: "2026-11-09 15:45", level: "ok", score: 100, runs: 2, title: "未见掺水", conditions: "temperature=0 <script>unsafe</script>", summary: "完整的检测摘要", findings: ["输出控制需要核对"], checks: [{ name: "响应结构", status: "pass", detail: "证据A" }, { name: "输出控制", status: "fail", detail: "证据B <img src=x>" }, { name: "缓存", status: "skip", detail: "没有命中" }], sections: [] });

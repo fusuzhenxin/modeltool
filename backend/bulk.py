@@ -42,7 +42,7 @@ class ScheduleChanges(StrictModel):
 
 
 class BulkAction(StrictModel):
-    ids: list[str] = Field(min_length=1, max_length=100)
+    ids: list[str] = Field(min_length=1, max_length=200)
     action: str = Field(min_length=1, max_length=40)
     note: str | None = Field(default=None, max_length=1500)
     changes: ScheduleChanges | None = None
@@ -52,7 +52,7 @@ class BulkAction(StrictModel):
     @classmethod
     def valid_ids(cls, ids):
         if len(set(ids)) != len(ids) or any(not key or len(key) > 100 for key in ids):
-            raise ValueError("请选择不重复的有效记录，最多 100 条")
+            raise ValueError("请选择不重复的有效记录")
         return ids
 
 
@@ -90,6 +90,8 @@ def register_bulk(app, db, session, prepare_schedule):
 
     @app.post("/api/admin/bulk/{kind}")
     def bulk_action(kind: str, spec: BulkAction, user=Depends(session)):
+        if kind != "proposals" and len(spec.ids) > 100:
+            raise HTTPException(422, "此模块每批最多处理 100 条记录")
         if kind not in ACTIONS or spec.action not in ACTIONS[kind]:
             raise HTTPException(422, "这个模块不支持所选批量操作")
         if spec.note is not None and kind != "reports" and not (kind == "jobs" and spec.action in ("exclude", "restore")):

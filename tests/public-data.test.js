@@ -81,10 +81,12 @@ test("滚动公告保留展示范围、转义文本和颜色边界，重复内�
   const data = vm.runInContext("PublicData", ctx);
   data.announcements = [
     { title: "首页专用", content: "仅首页", placement: "home", tone: "info" },
+    { title: "这是弹窗", content: "不进入横条", display_mode: "popup", placement: "all" },
     { title: "<script>", content: "a & b", link: "https://example.com", placement: "all", tone: "success", background_color: "#aabbcc", text_color: 'red;\" onclick=\"bad' }
   ];
   const other = data.notices(false);
   assert.doesNotMatch(other, /首页专用|<script>|onclick/);
+  assert.doesNotMatch(other, /这是弹窗|不进入横条/);
   assert.match(other, /--announcement-bg:#aabbcc/);
   assert.match(other, /&lt;script&gt;/);
   assert.match(other, /a &amp; b/);

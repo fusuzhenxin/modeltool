@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>竹径独行 · 熊猫独轮车</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#142d28;color:#eef3dc;font-family:system-ui,"Microsoft YaHei",sans-serif}main{width:min(960px,96vw);padding:20px 0}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}small{color:#acd5ae;letter-spacing:.18em}h1{font-family:serif;font-size:clamp(26px,5vw,44px);letter-spacing:.14em;margin:5px 0 16px}canvas{width:100%;display:block;border-radius:18px;background:#d7e8cc}footer{padding:15px 2px;font-size:14px;color:#c6d7bc}button{font:inherit;color:#173c31;background:#e0eecc;border:0;border-radius:20px;padding:8px 18px;cursor:pointer}button:disabled{opacity:.45;cursor:default}
+</style>
+</head>
+<body><main><header><div><small>林间手记　/　01</small><h1>竹径独行</h1></div><small>循环小景</small></header>
+<canvas id="scene" width="960" height="540" role="img" aria-label="熊猫坐在独轮车上，张开双臂，两脚交替踩动踏板，沿竹林小路向右骑行。"></canvas>
+<footer><span>竹影悠悠，向前骑。</span><div><button id="pause">暂停</button> <button id="resume" disabled>继续</button></div></footer></main>
+<script>
+const c=document.getElementById('scene'),g=c.getContext('2d'),tau=Math.PI*2,d=60*Math.PI*2;
+const ink='#293532',white='#f8f4de';
+function oval(x,y,a,b,col,rot=0){g.fillStyle=col;g.beginPath();g.ellipse(x,y,a,b,rot,0,tau);g.fill()}
+function line(x,y,X,Y,col,w){g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.stroke()}
+function limb(x,y,k,j,X,Y,col,w){g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(k,j,X,Y);g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.stroke()}
+function tiles(period,shift,fn){for(let x=-period-shift;x<960+period;x+=period)fn(x)}
+function bamboo(x,y,h,w,col){let top=x+h*.09;line(x,y,top,y-h,col,w);for(let n=1;n<7;n++){let f=n/7,X=x+h*.09*f,Y=y-h*f;line(X-w*.48,Y,X+w*.48,Y-1,'#c3d5ad',2);if(n%2){let s=n===3?-1:1;line(X,Y,X+s*32,Y-24,col,2);for(let j=1;j<5;j++)oval(X+s*(j*8),Y-j*6-4,11,2.6,col,s*.8)}}}
+function draw(p){
+let t=p*tau,S=Math.sin(t),C=Math.cos(t),sky=g.createLinearGradient(0,0,0,440);sky.addColorStop(0,'#bcdaca');sky.addColorStop(.72,'#ecedd1');sky.addColorStop(1,'#b0cd9e');g.fillStyle=sky;g.fillRect(0,0,960,540);
+oval(735,89,42,42,'#f5edc9');
+tiles(170,p*170,x=>{bamboo(x,382,420,8,'#a6c6ad');bamboo(x+59,372,330,5,'#b3cdaf')});
+tiles(278,p*278,x=>{bamboo(x,399,445,13,'#628e76');bamboo(x+30,396,359,8,'#7ca284');bamboo(x+162,390,442,9,'#87aa8a')});
+g.fillStyle='#9ab38a';g.fillRect(0,390,960,150);g.fillStyle='#dfcca0';g.beginPath();g.moveTo(0,427);for(let x=0;x<=968;x+=4)g.lineTo(x,423+6*Math.sin(x/d*tau+t));g.lineTo(960,540);g.lineTo(0,540);g.fill();
+tiles(d,p*d,x=>{for(let i=0;i<15;i++){let X=x+(i*89)%d,Y=441+(i*37)%95;oval(X,Y,3+i%7,1.5,'#bea97f',-.1)}for(let i=0;i<8;i++){let X=x+i*47,Y=412+5*Math.sin(i);line(X,Y,X-4,Y-8,'#759468',2);line(X,Y,X+5,Y-6,'#759468',2)}});
+oval(486,476,85,7,'#bdad87');
+let ax=480,ay=412,r=60,bob=2*Math.cos(2*t),sx=478,sy=294+bob;
+let fx=ax+27*C,fy=ay+27*S,bx=ax-27*C,by=ay-27*S;
+function leg(X,Y,back){let hx=479,hy=sy-9,dx=X-hx,dy=Y-9-hy,L=Math.hypot(dx,dy),bend=Math.sqrt(Math.max(0,74*74-L*L/4)),kx=hx+dx/2+dy/L*bend,ky=hy+dy/2-dx/L*bend,col=back?'#46514a':ink;line(hx,hy,kx,ky,col,23);line(kx,ky,X,Y-9,col,18);oval(X+2,Y-8,18,9,col)}
+leg(bx,by,true);line(ax,ay,bx,by,'#53695b',5);line(bx-13,by,bx+14,by,'#ad793f',6);
+g.save();g.translate(ax,ay);g.rotate(t);for(let i=0;i<16;i++){let a=i*tau/16;line(0,0,55*Math.cos(a),55*Math.sin(a),'#88988a',2)}g.beginPath();g.arc(0,0,r-4,0,tau);g.strokeStyle=ink;g.lineWidth=8;g.stroke();g.beginPath();g.arc(0,0,r-9,0,tau);g.strokeStyle='#d8dac4';g.lineWidth=3;g.stroke();g.restore();
+line(ax,ay,471,338,'#c17948',8);line(471,338,sx,sy+3,'#5b7065',7);oval(sx,sy+3,33,8,'#714c38');oval(sx,sy,30,6,ink);
+let y=sy;limb(497,y-59,537,y-64,564,y-77+S*3,'#425047',18);oval(567,y-78+S*3,12,9,'#425047',-.3);
+oval(478,y-39,37,41,white,.09);oval(478,y-58,34,17,ink,.05);
+leg(fx,fy,false);line(ax,ay,fx,fy,'#c68951',5);oval(ax,ay,7,7,'#66796a');line(fx-14,fy,fx+15,fy,'#c69958',7);oval(fx+2,fy-8,18,9,ink);
+limb(459,y-60,427,y-61,392,y-76-S*3,ink,20);oval(389,y-77-S*3,13,9,ink,.32);
+let H=y-102;oval(455,H-28,14,15,ink);oval(506,H-31,14,15,ink);oval(482,H,42,37,white,-.07);oval(470,H-2,10,14,ink,.55);oval(502,H-5,9,13,ink,-.4);oval(474,H-5,3,3,'#fff');oval(505,H-8,2.8,2.8,'#fff');oval(490,H+9,7,4.6,ink);limb(490,H+12,493,H+22,501,H+14,ink,2);
+}
+let elapsed=0,last=performance.now(),running=true,id;function frame(now){elapsed=(elapsed+now-last)%3600;last=now;draw(elapsed/3600);if(running)id=requestAnimationFrame(frame)}draw(0);id=requestAnimationFrame(frame);
+const stopBtn=document.getElementById('pause'),go=document.getElementById('resume');stopBtn.onclick=()=>{running=false;cancelAnimationFrame(id);stopBtn.disabled=true;go.disabled=false};go.onclick=()=>{running=true;last=performance.now();go.disabled=true;stopBtn.disabled=false;id=requestAnimationFrame(frame)};
+</script></body></html>

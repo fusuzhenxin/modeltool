@@ -1,4 +1,8 @@
 .relay-metrics{display:grid;gap:20px;min-width:0}
+.relay-metrics .usage-totals{grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))}
+.usage-day-picker{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px;padding:16px 20px;font-size:13px}
+.usage-day-picker input{padding:6px 10px;background:var(--card,#fff);border:1px solid var(--line);border-radius:6px;color:inherit}
+.usage-tables{display:grid;gap:16px;align-content:start;min-width:0}
 .relay-metrics-heading{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .relay-metrics-heading h1{margin:10px 0;font-size:26px}
 .relay-metrics-heading p,.relay-metrics-scope,.relay-metrics-classes{color:var(--muted);font-size:12px;line-height:1.8;margin:0}

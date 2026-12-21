@@ -24,6 +24,7 @@ PAGES = dict(zip(
     ["首页", "模型检测页", "模型指纹检测", "基础测试页", "糖果测试页", "鹈鹕骑车测试", "提示词库", "HTML 作品列表", "HTML 作品详情", "中转站检测", "中转日报", "中转站列表", "检测结果", "执行检测", "检测记录", "模型对比", "使用指南", "接口设置", "登录页", "商务合作", "官方模型状态", "检测任务", "检测案例", "收录提案"]
 ))
 PAGE_LABELS = {"/" + name + ".html": label for name, label in PAGES.items()}
+PAGE_LABELS.update({'/points.html':'积分兑奖','/claude.html':'Claude 环境检测','/lottery.html':'积分抽奖'})
 AI = re.compile(r"gptbot|chatgpt-user|oai-searchbot|claudebot|claude-user|claude-searchbot|anthropic|perplexitybot|perplexity-user|bytespider|cohere-ai|google-extended|amazonbot", re.I)
 BOT = re.compile(r"bot\b|crawler|spider|slurp|bingpreview|headless|phantomjs|selenium|playwright|puppeteer|python|curl|wget|httpx|scrapy", re.I)
 
@@ -36,6 +37,37 @@ def visitor_hash(db, token):
     # Reuse the installation secret without storing the visitor cookie or a raw IP.
     secret = (db.directory / "encryption.key").read_bytes()
     return hmac.new(secret, token.encode(), hashlib.sha256).hexdigest()
+
+
+def validate_ticket(db, con, request, encrypted, page):
+    cookie=request.cookies.get(COOKIE,'')
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{32,100}',cookie):
+        raise HTTPException(403,'广告凭据已失效，请刷新页面')
+    visitor=visitor_hash(db,cookie)
+    try:
+        ticket=json.loads(db.cipher.decrypt(encrypted.encode()).decode())
+    except (InvalidToken,ValueError,UnicodeError):
+        raise HTTPException(403,'广告凭据已失效，请刷新页面') from None
+    if not isinstance(ticket,dict) or ticket.get('visitor')!=visitor or not isinstance(ticket.get('expires'),(int,float)) or ticket['expires']<now() or ticket.get('page')!=page or page not in PAGE_LABELS:
+        raise HTTPException(403,'广告凭据与页面不符，请刷新页面')
+    ad=db.get('ads',ticket.get('ad_id',''),con)
+    if not ad or not ad.get('enabled') or ad.get('booking_status','published')!='published' or ticket.get('placement') not in advertising.targets(ad):
+        raise HTTPException(409,'赞助内容已失效，请选择其他赞助商')
+    start,end=advertising.bounds(ad)
+    if not start<=now()<end:
+        raise HTTPException(409,'赞助内容已失效，请选择其他赞助商')
+    return ticket,ad | {'id':ticket['ad_id']}
+
+
+def record_click(db,con,request,ticket,view_id,automated):
+    current=now()
+    if con.execute('SELECT COUNT(*) FROM ad_traffic WHERE visitor=? AND at>?',(ticket['visitor'],current-60)).fetchone()[0]>=300:
+        raise HTTPException(429,'统计请求过于频繁')
+    traffic,reason=classify(db,request,automated,con)
+    ad=db.get('ads',ticket['ad_id'],con)
+    con.execute('INSERT OR IGNORE INTO ad_traffic VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        (current,datetime.fromtimestamp(current,TZ).date().isoformat(),ticket['ad_id'],ad['title'],ticket['placement'],ticket['page'],'click',ticket['visitor'],view_id,traffic,reason))
+    return traffic
 
 
 def public_ads(db, request, response, records):
@@ -106,6 +138,9 @@ def report(db, start, end, ad_id="", placement="", page="", traffic="clean", spo
             args.append(value)
     where = " AND ".join(filters)
     measure = "SUM(kind='impression') impressions,SUM(kind='click') clicks,COUNT(DISTINCT visitor) visitors"
+    # Source means the verified originating page, not an inference about user intent.
+    if sponsor_id is None:
+        measure+=",SUM(kind='click' AND page='/points.html') task_clicks,SUM(kind='click' AND page!='/points.html') ordinary_clicks"
     with db.connect() as con:
         # Keep ownership, aggregates and historical options in one read snapshot.
         con.execute("BEGIN")
@@ -113,14 +148,16 @@ def report(db, start, end, ad_id="", placement="", page="", traffic="clean", spo
             condition = where + (" AND traffic=?" if selected and traffic != "all" else "")
             params = args + ([traffic] if selected and traffic != "all" else [])
             return con.execute("SELECT " + (group + "," if group else "") + measure + " FROM ad_traffic WHERE " + condition + (" GROUP BY " + group if group else ""), params).fetchall()
-        summary = metrics(aggregate()[0])
+        overall=aggregate()[0]
+        summary = metrics(overall)
+        source_summary={key:overall[key] or 0 for key in ('task_clicks','ordinary_clicks')} if sponsor_id is None else None
         raw = metrics(aggregate(selected=False)[0])
         classes = {row["traffic"]: metrics(row) for row in con.execute("SELECT traffic," + measure + " FROM ad_traffic WHERE " + where + " GROUP BY traffic", args)}
         trends = {row["day"]: metrics(row) for row in aggregate("day")}
         pages = [{"page": row["page"], "label": PAGE_LABELS.get(row["page"], row["page"]), **metrics(row)} for row in aggregate("page")]
         slots = [{"placement": row["placement"], "label": advertising.SLOTS[row["placement"]]["label"], **metrics(row)} for row in aggregate("placement")]
         details = [dict(row) | metrics(row) for row in aggregate("ad_id,placement,page")]
-        campaigns = {row["ad_id"]: metrics(row) for row in aggregate("ad_id")}
+        campaigns = {row["ad_id"]: metrics(row) | ({key:row[key] or 0 for key in ('task_clicks','ordinary_clicks')} if sponsor_id is None else {}) for row in aggregate("ad_id")}
         history = {row["ad_id"]: row["ad_title"] for row in con.execute("SELECT ad_id,ad_title FROM ad_traffic" + (" WHERE " + scope if scope else "") + " GROUP BY ad_id,ad_title ORDER BY MAX(at)", scope_args)}
         records = db.list("ads", con)
         if sponsor_id is not None:
@@ -130,13 +167,14 @@ def report(db, start, end, ad_id="", placement="", page="", traffic="clean", spo
     options = {key: {"id": key, "title": title, "name": "已移除的广告", "deleted": True} for key, title in history.items()}
     options.update({r["id"]: {"id": r["id"], "title": r.get("title", ""), "name": r.get("name", ""), "placement": r.get("placement", ""), "deleted": False} for r in records})
     zero = {"impressions": 0, "clicks": 0, "visitors": 0, "ctr": 0}
+    campaign_zero=zero | ({'task_clicks':0,'ordinary_clicks':0} if sponsor_id is None else {})
     # Days before the module existed are unmeasured, rather than measured zeroes.
     days, cursor = [], max(start, datetime.fromtimestamp(started, TZ).date())
     while cursor <= end:
         days.append({"day": cursor.isoformat(), **trends.get(cursor.isoformat(), zero)})
         cursor += timedelta(days=1)
-    ads = [r | campaigns.get(r["id"], zero) for r in options.values() if not ad_id or r["id"] == ad_id]
-    return {"start": start.isoformat(), "end": end.isoformat(), "timezone": "Asia/Shanghai", "started_at": started,
+    ads = [r | campaigns.get(r["id"], campaign_zero) for r in options.values() if not ad_id or r["id"] == ad_id]
+    return ({'click_sources':source_summary} if source_summary is not None else {}) | {"start": start.isoformat(), "end": end.isoformat(), "timezone": "Asia/Shanghai", "started_at": started,
             "traffic": traffic, "summary": summary, "raw": raw, "classes": {key: classes.get(key, zero) for key in ("clean", "automated", "internal", "unknown")},
             "trend": days, "pages": sorted(pages, key=lambda r: -r["impressions"]), "placements": slots,
             "ads": sorted(ads, key=lambda r: -r["impressions"]), "details": sorted(details, key=lambda r: (-r["impressions"], r["ad_id"], r["placement"], r["page"])),

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>章鱼打鼓</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;min-height:100vh;background:#123e48;color:#fff0cf;font:15px system-ui,sans-serif;display:grid;place-items:center}
+  main{width:min(100%,900px);padding:clamp(12px,3vw,32px)}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+  h1{font-size:clamp(18px,4vw,28px);margin:0;letter-spacing:.04em}
+  button{border:1px solid currentColor;border-radius:22px;padding:8px 16px;font:inherit;background:transparent;color:inherit;cursor:pointer}
+  button:focus-visible{outline:3px solid #ffb790;outline-offset:3px}
+  canvas{display:block;width:100%;height:auto;aspect-ratio:680/400;border-radius:16px}
+</style>
+<main>
+  <header><h1>章鱼打鼓</h1><button type="button" id="play">暂停</button></header>
+  <canvas width="680" height="400" role="img" aria-label="章鱼打鼓的循环动作参考动画">章鱼打鼓</canvas>
+</main>
+<script>
+"use strict";
+const canvas = document.querySelector("canvas");
+const pen = canvas.getContext("2d");
+const turn = Math.PI * 2;
+function oval(x, y, rx, ry, fill, tilt = 0) {
+  pen.beginPath();
+  pen.ellipse(x, y, rx, ry, tilt, 0, turn);
+  pen.fillStyle = fill;
+  pen.fill();
+}
+function path(shape, fill, stroke, width = 1) {
+  const curve = new Path2D(shape);
+  if (fill) { pen.fillStyle = fill; pen.fill(curve); }
+  if (stroke) { pen.lineWidth = width; pen.strokeStyle = stroke; pen.stroke(curve); }
+}
+
+const skin = "#ff916f", dark = "#2c3849", wood = "#f0c17e";
+function drum(x, shade) {
+  path(`M${x-62} 274 Q${x} 290 ${x+62} 274 L${x+56} 329 Q${x} 352 ${x-56} 329Z`, shade, dark, 3);
+  for (let i = -42; i <= 42; i += 21) {
+    path(`M${x+i} 286 l7 43`, null, wood, 3);
+  }
+  oval(x, 274, 62, 13, "#f9dcac");
+  path(`M${x-62} 274 Q${x} 302 ${x+62} 274`, null, "#f1b473", 4);
+}
+function draw(seconds) {
+  pen.fillStyle = "#124650"; pen.fillRect(0, 0, 680, 400);
+  path("M0 0H195L62 365H0Z", "#19535a");
+  path("M358 0h78L282 315h-42Z", "#194f55");
+  path("M0 334Q145 302 292 338T680 321V400H0Z", "#103c47");
+  for (let i = 0; i < 18; i++) {
+    const x = (i * 83 + 22) % 680, y = (i * 39 + 25) % 255;
+    pen.beginPath(); pen.arc(x,y,2 + i%4,0,turn); pen.strokeStyle = "#468084"; pen.lineWidth=1; pen.stroke();
+  }
+  oval(340, 345, 225, 14, "#0f3541");
+  const beat = seconds / 1.44;
+  const bob = 3 * Math.cos(beat * turn * 2);
+  pen.save(); pen.translate(0,bob);
+  // Three resting arms on each side; their ends remain visible around the drums.
+  for (const side of [-1, 1]) {
+    pen.save(); pen.translate(340, 0); pen.scale(side, 1);
+    const rests = [
+      "M46 197 Q115 214 136 183 T174 170 Q181 184 167 185",
+      "M44 209 Q101 238 127 220 T168 222 Q173 235 158 235",
+      "M24 214 Q57 274 93 244 Q104 235 113 244 Q119 253 109 256"
+    ];
+    rests.forEach((arm, n) => {
+      path(arm, null, "#c96159", 16-n);
+      path(arm, null, skin, 10-n);
+    });
+    pen.restore();
+  }
+  path("M273 177C260 134 283 82 330 77C382 67 415 109 408 160Q408 199 384 217Q344 244 306 220Q281 208 273 177Z",skin,dark,3);
+  path("M289 131Q293 103 319 93",null,"#ffc4a0",5);
+  for (const x of [318,368]) {
+    oval(x,165,9,12,"#fff2d8"); oval(x+1,169,4,6,dark);
+  }
+  path("M335 187Q344 196 352 186",null,dark,3);
+  for(const x of [304,380]) oval(x,183,7,3,"#e87968");
+  pen.restore();
+  drum(201, "#ac5157"); drum(479, "#4e8b86");
+  for (const side of [-1,1]) {
+    const phase = (beat + (side < 0 ? 0 : .5)) % 1;
+    const lift = 1 - Math.cos(turn * phase);
+    const hitX = 340 + side * 139, tipY = 267 - 42 * lift;
+    const handX = 340 + side * 82, handY = 245 - 18 * lift;
+    const rootX = 340 + side * 42;
+    const arm = `M${rootX} ${200+bob} Q${340+side*65} 267 ${handX} ${handY}`;
+    path(arm,null,"#be5f57",18); path(arm,null,skin,12);
+    path(`M${handX-side*9} ${handY-3} L${hitX} ${tipY}`,null,dark,8);
+    path(`M${handX-side*9} ${handY-3} L${hitX} ${tipY}`,null,wood,4);
+    oval(handX,handY,7,6,skin);
+    oval(hitX,tipY,9,8,"#ffe2a5");
+    if (phase < .22) {
+      pen.save(); pen.globalAlpha=1-phase/.22;
+      pen.beginPath(); pen.ellipse(hitX,275,10+phase*160,2+phase*24,0,0,turn);
+      pen.strokeStyle="#c78856"; pen.lineWidth=2; pen.stroke(); pen.restore();
+    }
+  }
+}
+let elapsed = 0;
+let last = 0;
+let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+let frameId;
+const button = document.querySelector("#play");
+function frame(time) {
+  if (playing && last) elapsed += Math.min(time - last, 80) / 1000;
+  last = time;
+  draw(elapsed);
+  if (playing) frameId = requestAnimationFrame(frame);
+}
+function resize() {
+  const width = Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 2));
+  if (!width) return;
+  canvas.width = width;
+  canvas.height = Math.round(width * 400 / 680);
+  pen.setTransform(width / 680, 0, 0, canvas.height / 400, 0, 0);
+  pen.lineCap = "round";
+  pen.lineJoin = "round";
+  draw(elapsed);
+}
+button.addEventListener("click", () => {
+  playing = !playing;
+  last = 0;
+  cancelAnimationFrame(frameId);
+  button.textContent = playing ? "暂停" : "继续";
+  if (playing) frameId = requestAnimationFrame(frame);
+});
+button.textContent = playing ? "暂停" : "继续";
+new ResizeObserver(resize).observe(canvas);
+resize();
+if (playing) frameId = requestAnimationFrame(frame);
+</script>
+</html>

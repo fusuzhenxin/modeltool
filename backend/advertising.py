@@ -11,6 +11,8 @@ from .core import TZ, now, ident
 from .models import StrictModel
 
 SLOTS = {
+    "intro_card": {"label": "首屏品牌卡片", "capacity": 1, "spec": "首页及各页标题旁的品牌卡片，建议方形 Logo"},
+    "intro_banner": {"label": "页首品牌长条", "capacity": 1, "spec": "指纹检测、作品页标题上方的品牌长条，建议方形 Logo"},
     "masthead": {"label": "顶部通栏", "capacity": 1, "spec": "文字通栏，标题与介绍"},
     "banner": {"label": "首屏横幅", "capacity": 1, "spec": "建议 1200 × 200，图片完整显示"},
     "hero": {"label": "顶部赞助商", "capacity": 5, "spec": "建议 600 × 240，卡片宽 268px"},

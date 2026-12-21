@@ -10,7 +10,11 @@ class ReportQualityTests(unittest.TestCase):
     def test_fingerprint_display_rules_match_shared_cases(self):
         for case in json.loads((Path(__file__).parent / "quality-cases.json").read_text(encoding="utf-8")):
             with self.subTest(case["name"]):
-                self.assertEqual(fingerprint(case["section"], case.get("model", ""))["status"], case["expected"])
+                result = fingerprint(case["section"], case.get("model", ""))
+                self.assertEqual(result["status"], case["expected"])
+                self.assertTrue(result["explanation"])
+                if "expected_reason" in case:
+                    self.assertEqual(result["reason"], case["expected_reason"])
 
     def test_legacy_protocol_is_relabelled_without_mutating_original_or_identity(self):
         old = {"model": "m", "level": "bad", "score": 45, "title": "明显掺水", "raw": [{"answer": "private"}],

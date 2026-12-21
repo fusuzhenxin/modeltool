@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海风同行 · 企鹅双人骑行</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#edf2eb;color:#193f42;font-family:system-ui,"Microsoft YaHei",sans-serif}main{width:min(1024px,96vw);padding:24px 0}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:clamp(24px,4vw,40px);letter-spacing:.12em;margin:3px 0 14px}small,.no{font:600 12px monospace;letter-spacing:.16em;color:#486e6f}canvas{display:block;width:100%;height:auto;border-radius:20px;background:#cdece6}footer{padding:16px 2px;font-size:14px}button{border:1px solid #557a76;border-radius:20px;padding:8px 15px;margin-left:4px;color:#fff;background:#245856;cursor:pointer}button:disabled{background:transparent;color:#788e88;cursor:default}
+</style>
+</head>
+<body><main><header><div><small>COASTAL FIELD NOTES</small><h1>海风同行</h1></div><span class="no">PLATE / 01</span></header>
+<canvas id="scene" width="960" height="480" role="img" aria-label="两只企鹅沿海岸向右骑双人自行车，各踩一组同步旋转的踏板。"></canvas>
+<footer><span>海岸小路 · 双人骑行</span><div><button id="pause">Ⅱ 暂停</button><button id="resume" disabled>▶ 继续</button></div></footer></main>
+<script>
+const c=document.querySelector('canvas'),g=c.getContext('2d'),pi=Math.PI,T=2*pi;
+const ink='#233f49',cream='#fff5da',red='#c55542',metal='#819b97';
+function path(d,f,s,w=2){let p=new Path2D(d);if(f){g.fillStyle=f;g.fill(p)}if(s){g.strokeStyle=s;g.lineWidth=w;g.stroke(p)}}
+function line(x,y,X,Y,s,w){path(`M${x} ${y}L${X} ${Y}`,null,s,w)}
+function oval(x,y,a,b,f,s,w=2,r=0){g.beginPath();g.ellipse(x,y,a,b,r,0,T);if(f){g.fillStyle=f;g.fill()}if(s){g.strokeStyle=s;g.lineWidth=w;g.stroke()}}
+function rect(x,y,w,h,col){g.fillStyle=col;g.fillRect(x,y,w,h)}
+function repeat(period,shift,fn){for(let x=-(shift%period)-period;x<970;x+=period){g.save();g.translate(x,0);fn();g.restore()}}
+function bg(t){
+let sky=g.createLinearGradient(0,0,0,215);sky.addColorStop(0,'#b7dfdf');sky.addColorStop(1,'#fff0cf');rect(0,0,960,220,sky);oval(733,80,33,33,'#ffdc95');
+repeat(480,t*6,()=>{path('M30 79q17 -16 36 -10q17 -24 43 -3q21 -1 31 13Z','#fff7df');path('M0 208Q65 175 102 185Q140 181 181 201Q220 180 251 191Q308 154 357 175Q412 202 480 208Z','#8eb9b2')});
+rect(0,207,960,111,'#83c8c2');repeat(192,t*12,()=>{for(let i=0;i<5;i++){let x=(i*71)%166,y=218+i*18;path(`M${x} ${y}q14 2 29 -1`,null,'#cde8d8',2)}});
+repeat(480,t*24,()=>{path('M0 305Q120 287 240 307T480 305V350H0Z','#b6c99a');path('M0 322Q145 299 255 319T480 322V359H0Z','#789e83')});
+rect(0,340,960,140,'#e5cba4');rect(0,340,960,7,'#f4dfb7');repeat(192,t*48,()=>{for(let i=0;i<7;i++){let x=i*27,y=355+(i*37)%116;line(x,y,x+6+i,y-1,'#cfb38c',2)}path('M14 341l-6 -11m7 10l3 -16m0 15l6 -7',null,'#618b72',2)});
+}
+function wheel(x,a){oval(x,350,61,63,cream,ink,7);oval(x,350,55,57,'#e0ccaa',metal,2);for(let i=0;i<16;i++){let b=a+i*T/16;line(x,350,x+54*Math.cos(b),350+56*Math.sin(b),'#91a29a',1.4)}oval(x,350,7,7,metal,ink)}
+function peng(x,front){g.save();g.translate(x,0);
+path('M-28 253Q-51 264 -44 250L-32 228Q-31 209 -26 187Q-21 154 1 152Q25 150 30 173Q31 190 23 200Q39 232 22 251Q6 267 -28 253Z',ink);
+path('M-8 202Q-9 188 1 178Q17 165 25 179Q31 191 20 200Q37 234 17 248Q2 257 -13 249Q-24 238 -8 202Z',cream);
+path('M25 179q12 0 20 6l-19 5Z','#e6a449');oval(18,179,2.8,3,ink);
+let col=front?'#cd624c':'#36968c';path('M-26 194Q-5 204 24 194L24 201Q-4 213 -28 201Z',col);path('M-23 199q-14 1 -26 -6l5 10 -7 4q17 6 30 -4Z',col);
+g.restore()}
+function draw(t){g.lineCap='round';g.lineJoin='round';bg(t);let a=t*T/2;oval(478,414,232,8,'#c8b18f');wheel(300,a);wheel(663,a);
+function leg(x,b,far){let dx=far?8:0,dy=far?-5:0,X=x+dx+24*Math.cos(b),Y=343+dy+24*Math.sin(b);line(x+dx,343+dy,X,Y,far?'#768781':ink,5);line(X-10,Y,X+11,Y,ink,6);
+path(`M${x-13+dx} 251 Q${x-18+dx} 275 ${x+4+dx+11*Math.cos(b)} 288 L${X-4} ${Y-6}`,null,far?'#9f8460':'#d59a54',8);oval(X,Y-5,12,5,far?'#c2975d':'#efb560',null,0,-.06)}
+for(let x of [395,552])leg(x,a+pi,true);
+path('M300 350L382 268L395 343Z M382 268L540 275L552 343L395 343L540 275 M540 275L626 262L552 343 M626 262L663 350',null,red,8);
+path('M395 329L552 329A14 14 0 0 1 552 357H395A14 14 0 0 1 395 329Z',null,'#556964',3);
+for(let x of [395,552]){oval(x,343,15,15,'#b3b6a1',ink,2);line(x-13,271,x-18,251,metal,6);oval(x-19,256,25,6,'#684d40')}
+path('M626 263l-5 -25q-1 -10 10 -10h9 M535 266l-9 -32q-1 -6 -9 -6h-18',null,metal,6);line(627,228,641,228,ink,7);line(496,228,511,228,ink,7);
+for(let x of [395,552]){peng(x-16,x===552);leg(x,a,false);let end=x===552?635:502;
+path(`M${x-16} 204Q${x-4} 200 ${x+10} 214Q${x+27} 225 ${end-4} 224Q${end+4} 225 ${end} 231Q${x+18} 241 ${x-4} 225Q${x-22} 215 ${x-16} 204Z`,ink);oval(x,343,4,4,cream)}
+}
+let time=0,last=0,id=0,running=true;function frame(now){if(last)time+=(now-last)/1000;last=now;draw(time);if(running)id=requestAnimationFrame(frame)}
+const p=document.querySelector('#pause'),r=document.querySelector('#resume');p.onclick=()=>{running=false;cancelAnimationFrame(id);p.disabled=true;r.disabled=false};r.onclick=()=>{running=true;last=0;r.disabled=true;p.disabled=false;id=requestAnimationFrame(frame)};document.addEventListener('visibilitychange',()=>last=0);id=requestAnimationFrame(frame);
+</script></body></html>

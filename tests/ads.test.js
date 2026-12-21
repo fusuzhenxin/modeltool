@@ -145,3 +145,24 @@ test("首屏赞助图片优先加载，页尾和侧栏按需加载",()=>{
     assert.doesNotMatch(api.zone(slot),/fetchpriority="high"/);
   }
 });
+
+test("品牌卡片和长条独立招租，广告安全转义并携带实际位置的统计信息",()=>{
+  const {api,publicData}=ads("www.modeltool.cn");
+  for (const slot of ["intro_card","intro_banner"]) {
+    const vacant=api.promotion(slot);
+    assert.match(vacant,/赞助位招租/);
+    assert.match(vacant,/href="cooperate.html"/);
+    assert.doesNotMatch(vacant,/data-ad-token|veridrop|维渡/);
+  }
+  publicData.ads=[{placement:"intro_card",id:"brand",tracking_token:"ticket",title:'品牌<img src=x>',description:'<服务>',image:'javascript:alert(1)',link:"https://example.com/?x=1&y=2"}];
+  const card=api.promotion("intro_card");
+  assert.match(card,/data-ad-zone="intro_card"/);
+  assert.match(card,/data-ad-id="brand" data-ad-token="ticket"/);
+  assert.match(card,/品牌&lt;img src=x&gt;/);
+  assert.match(card,/&lt;服务&gt;/);
+  assert.match(card,/rel="noopener noreferrer sponsored"/);
+  assert.doesNotMatch(card,/javascript:|<img src=x/);
+  assert.match(api.promotion("intro_banner"),/赞助位招租/);
+  publicData.ads[0].link="javascript:alert(1)";
+  assert.match(api.promotion("intro_card"),/赞助位招租/);
+});

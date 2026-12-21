@@ -6,6 +6,7 @@ const vm = require("node:vm");
 const root = path.join(__dirname, "..");
 const pages = fs.readFileSync(path.join(root, "js/pages.js"), "utf8");
 const publicSource = fs.readFileSync(path.join(root, "js/public-data.js"), "utf8");
+const engineSource = fs.readFileSync(path.join(root, "js/engine.js"), "utf8");
 const turn = () => new Promise(setImmediate);
 
 function client({ manualContent = false } = {}) {
@@ -39,6 +40,32 @@ function client({ manualContent = false } = {}) {
     finishContent: response => resolveContent(response || { ok: true, json: async () => ({ mode: "live", ads: [], announcements: [] }) }),
     finish: (response) => resolve(response || { status: 200, ok: true, json: async () => ({ mode: "live", reports: [], stations: [] }) }) };
 }
+
+test("前台启动后所有模型默认不发送输出上限，不增加个人配置入口", async () => {
+  const c = client();
+  c.ctx.location = { protocol: "https:", origin: "https://fixture.invalid", search: "" };
+  c.ctx.URL = URL;
+  vm.runInContext(engineSource, c.ctx);
+  const forwarded = c.ctx.fetch;
+  const sent = [];
+  c.ctx.fetch = async (url, options) => {
+    if (!url.endsWith("/api/chat")) return forwarded(url, options);
+    sent.push(JSON.parse(options.body).payload);
+    return { status: 200, ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: "A" } }] }) };
+  };
+  const ready = vm.runInContext('App.start("setup")', c.ctx);
+  await turn();
+  assert.equal(vm.runInContext("Api.outputTokenLimit", c.ctx), 0);
+  for (const model of ["gpt-6-astra", "claude-sonnet-5", "deepseek-reasoner", "custom-thinking-alias"]) {
+    c.ctx.testModel = model;
+    assert.equal(await vm.runInContext('Api.complete({baseUrl:"https://upstream.invalid/v1",apiKey:"fixture-key",model:testModel,system:"只回复字母",user:"选择题"})', c.ctx), "A");
+  }
+  assert.equal(sent.length, 4);
+  assert.ok(sent.every(payload => !("max_tokens" in payload) && !("max_completion_tokens" in payload)));
+  assert.doesNotMatch(pages, /api-output-limit/);
+  c.finish();
+  await ready;
+});
 
 test("稳定性观察先挂载统计，赞助配置返回后独立展示且不重建页面", async () => {
   const c = client({ manualContent: true });

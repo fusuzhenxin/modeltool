@@ -6,13 +6,14 @@ import mimetypes
 import os
 import secrets
 import sqlite3
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from PIL import Image, UnidentifiedImageError
@@ -20,7 +21,7 @@ from PIL import Image, UnidentifiedImageError
 from .core import Database, ROOT, day, digest, ident, now, password_hash, password_ok, public_report, safe_station
 from .models import Ad, Announcement, Credentials, ModelDiscovery, PasswordChange, Review, Run, Schedule, ScheduleBatch, Settings, Setup, Station, StationOrder
 from .worker import enqueue, validate_run
-from . import advertising, ad_analytics, sponsors, mailing, station_traffic
+from . import advertising, ad_analytics, sponsors, mailing, station_traffic, indexing, lottery, trace_shares
 
 MODELS = {"announcements": Announcement, "stations": Station, "ads": Ad, "schedules": Schedule}
 COOKIE = "modeltool_session"
@@ -34,9 +35,15 @@ def active(row):
     return row.get("enabled") and (start is None or start <= current) and (end is None or current < end)
 
 
-def create_app(data_dir=None):
+def create_app(data_dir=None, *, member_mail_sender=None):
     db = Database(data_dir)
-    app = FastAPI(title="ModelTool Operations", docs_url=None, redoc_url=None, openapi_url=None, lifespan=mailing.lifespan(db))
+    @asynccontextmanager
+    async def lifespan(app):
+        async with mailing.lifespan(db)(app):
+            async with indexing.lifespan(db)(app):
+                async with lottery.lifespan(db):
+                    yield
+    app = FastAPI(title="ModelTool Operations", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db = db
     hosts = [x.strip() for x in os.environ.get("MODELTOOL_ALLOWED_HOSTS", "127.0.0.1,localhost,[::1]").split(",") if x.strip()]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
@@ -229,6 +236,20 @@ def create_app(data_dir=None):
     @app.get("/api/admin/jobs")
     def jobs(user=Depends(session)):
         return list_jobs()
+
+    @app.get("/api/admin/job-history")
+    def job_history(page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=200),
+                    station_id: str = Query("", max_length=100), model: str = Query("", max_length=200),
+                    kind: str = Query("", max_length=40), status: str = Query("", pattern="^(|queued|running|done|failed|cancelled|interrupted)$"),
+                    exclusion: str = Query("", pattern="^(|included|excluded)$"), q: str = Query("", max_length=200),
+                    start: date | None = None, end: date | None = None, user=Depends(session)):
+        if start and end and start > end:
+            raise HTTPException(422, "开始日期不能晚于结束日期")
+        if end and end == date.max:
+            raise HTTPException(422, "结束日期超出范围")
+        from .job_history import search
+        return search(db, page=page, page_size=page_size, station_id=station_id, model=model,
+                      kind=kind, status=status, exclusion=exclusion, q=q, start=start, end=end)
 
     @app.get("/api/admin/jobs/{key}")
     def execution_detail(key: str, user=Depends(session)):
@@ -449,7 +470,19 @@ def create_app(data_dir=None):
     advertising.register(app, db, session)
     ad_analytics.register(app, db, session, active)
     sponsors.register(app, db, session)
+    from . import members
+    member_session, require_active_member = members.register(app, db, session, member_mail_sender)
+    lottery.register(app, db, session, member_session, require_active_member)
     station_traffic.register(app, db, session)
+    from . import test_usage
+    test_usage.register(app, db, session)
+
+    @app.get("/api/admin/share-stats")
+    def share_stats(days: int = 7, kind: str = "all", user=Depends(session)):
+        try:
+            return trace_shares.stats(db.directory, days, kind)
+        except trace_shares.ShareError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
 
     @app.get("/api/admin/{kind}")
     def get_items(kind: str, user=Depends(session)):
@@ -542,6 +575,23 @@ def create_app(data_dir=None):
         ads = [] if reports_only else ad_analytics.public_ads(db, request, response, advertising.public_ads(db, active))
         return {"mode": "live", "stations": [{k: r.get(k, "") for k in ("id", "name", "domain", "description", "logo", "models", "website_url")} | {"order": r.get("order", 0)} for r in sorted(stations.values(), key=lambda r: (r.get("order", 0), r["domain"]))], "reports": reports, "announcements": announcements, "ads": ads}
 
+    @app.get("/api/public/home-overview")
+    def public_home_overview():
+        from .core import day
+        from .public_report_feed import home_overview
+        return home_overview(db, day())
+
+    @app.get("/api/public/daily-reports")
+    def public_daily_reports(date: str = "", station: str = Query("", max_length=253), page: int = Query(1, ge=1)):
+        from datetime import date as calendar_date
+        from .core import day
+        from .public_report_feed import daily_reports
+        try:
+            selected = calendar_date.fromisoformat(date).isoformat() if len(date) == 10 else day()
+        except ValueError:
+            selected = day()
+        return daily_reports(db, selected, station.strip().lower(), page)
+
     @app.get("/api/public/stability")
     def public_stability(model: str = "", test: str = ""):
         if len(model) > 150 or len(test) > 64:
@@ -561,12 +611,39 @@ def create_app(data_dir=None):
         code, body = await run_in_threadpool(serve.api_status, request.url.query)
         return Response(body, code, media_type="application/json")
 
+    from .network_diagnostics import register as register_network_diagnostics
+    register_network_diagnostics(app)
+
+    @app.post("/api/trace-shares")
+    async def share_trace(request: Request):
+        try:
+            return await run_in_threadpool(trace_shares.create, db.directory, await request.body())
+        except trace_shares.ShareError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+
+    @app.post("/api/public/share-stats")
+    async def share_event(request: Request):
+        station_traffic.same_origin(request)
+        try:
+            return await run_in_threadpool(trace_shares.event, db.directory, await request.body(),
+                                           request.client.host if request.client else "")
+        except trace_shares.ShareError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+
+    @app.get("/s/{code}")
+    def shared_trace(code: str, request: Request):
+        status, html = trace_shares.page(db.directory, code, headers=request.headers,
+                                         qr=request.query_params.get("qr") == "1")
+        return HTMLResponse(html, status_code=status, headers=trace_shares.HEADERS)
+
     @app.post("/api/{legacy}")
     async def legacy_proxy(legacy: str, request: Request):
         if legacy not in ("chat", "probe"):
             raise HTTPException(404, "接口不存在")
         from .proxy import forward_browser
-        return await run_in_threadpool(forward_browser, legacy, await request.body())
+        observer = members.test_observer(db, request)
+        raw = await request.body()
+        return await run_in_threadpool(forward_browser, legacy, raw, observer) if observer else await run_in_threadpool(forward_browser, legacy, raw)
 
     @app.get("/media/{filename}")
     def media(filename: str):
@@ -579,9 +656,14 @@ def create_app(data_dir=None):
     @app.get("/admin/{path:path}", include_in_schema=False)
     def admin(path: str = ""):
         name = path or "index.html"
-        if name not in ("index.html", "admin.css", "admin.js", "select.js", "models.js", "keys.js", "schedules.js", "executions.js", "bulk.js", "ads.js", "ad-ops.js", "ad-analytics.js", "sponsors.js", "applications.js", "mail.js", "station-traffic.js", "station-traffic.css"):
+        if name not in ("index.html", "admin.css", "admin.js", "test-usage.js", "share-stats.js", "share-stats.css", "select.js", "models.js", "keys.js", "schedules.js", "executions.js", "bulk.js", "ads.js", "ad-ops.js", "ad-analytics.js", "sponsors.js", "applications.js", "mail.js", "station-traffic.js", "station-traffic.css", "announcements.js", "announcements.css", "members.js", "members.css", "lottery.js", "lottery.css"):
             raise HTTPException(404)
         return FileResponse(ROOT / "admin" / name)
+
+    @app.get('/indexnow-key.txt', include_in_schema=False)
+    @app.get('/' + indexing.KEY + '.txt', include_in_schema=False)
+    def indexnow_key():
+        return PlainTextResponse(indexing.KEY + '\n', headers={'Cache-Control': 'public,max-age=3600'})
 
     @app.get("/{path:path}", include_in_schema=False)
     def static(request: Request, path: str):
@@ -589,9 +671,10 @@ def create_app(data_dir=None):
         full = (ROOT / path).resolve()
         if ROOT not in full.parents or not full.is_file() or any(part.startswith(".") for part in Path(path).parts):
             raise HTTPException(404)
-        root_file = len(Path(path).parts) == 1 and (full.suffix in (".html", ".ico") or path in ("robots.txt", "sitemap.xml", "llms.txt"))
+        root_file = len(Path(path).parts) == 1 and (full.suffix in (".html", ".ico") or path in ("robots.txt", "sitemap.xml", "llms.txt", "BingSiteAuth.xml"))
         asset = Path(path).parts[0] in ("js", "css", "assets", "works", "data") and full.suffix.lower() in (".js", ".css", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".woff2", ".json", ".html")
-        if not (root_file or asset):
+        fingerprint_asset = path in ("data/lm-fingerprint-detector.bin", "vendor/lm-detector/NOTICE.txt")
+        if not (root_file or asset or fingerprint_asset):
             raise HTTPException(404)
         if full.suffix in (".html", ".xml") or path in ("robots.txt", "llms.txt"):
             text = full.read_text(encoding="utf-8").replace("__SITE_ORIGIN__", str(request.base_url).rstrip("/"))
@@ -599,6 +682,16 @@ def create_app(data_dir=None):
                 from .public_pages import sitemap
                 return Response(sitemap(db, text), media_type="application/xml", headers={"Cache-Control": "no-store"})
             if full.suffix == ".html":
+                if path == 'proposals.html':
+                    from .public_pages import render_proposals
+                    text = render_proposals(db, text, request.query_params.get('id', ''))
+                    if text is None:
+                        raise HTTPException(404, '公开提案不存在')
+                if path == 'examples.html' and request.query_params.get('id'):
+                    from .public_pages import render_example
+                    text = render_example(text, request.query_params['id'])
+                    if text is None:
+                        raise HTTPException(404, '公开案例不存在')
                 if path in ("relays.html", "stations.html"):
                     from .public_pages import render
                     text = render(db, text, path, request.query_params)
@@ -607,6 +700,16 @@ def create_app(data_dir=None):
                 text = text.replace("</head>", '<meta name="modeltool-backend" content="live"></head>')
                 return HTMLResponse(text, headers={"Cache-Control": "no-store"})
             return Response(text, media_type=mimetypes.guess_type(str(full))[0] or "text/plain")
+        if path == "data/lm-fingerprint-bank.json":
+            # Cached clients must use the bank that matches their detector code.
+            previous = {"20261217-f9fd532": "4297e129e76b", "20261219-helium": "6f3c24bc8493"}
+            version = previous.get(request.query_params.get("v"))
+            if version:
+                return FileResponse(ROOT / "vendor/lm-detector" / f"previous-bank-{version}.json")
+        if path == "data/lm-fingerprint-detector.bin":
+            version = request.query_params.get("v")
+            if version in ('0dd5c242c23e', '46b98a085135', '4297e129e76b', '6f3c24bc8493'):
+                return FileResponse(ROOT / "vendor/lm-detector" / f"previous-detector-{version}.bin")
         return FileResponse(full)
 
     return app

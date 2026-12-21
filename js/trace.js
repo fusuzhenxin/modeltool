@@ -1,11 +1,12 @@
-/* ModelTrace fingerprint client.
-   Challenge text, number parser, and attribution are adapted from
-   https://github.com/xqy2006/ModelTrace by xqy2006, MIT License.
-   The fingerprint bank is data/trace-bank.json. */
+/* Local number-fingerprint client. New tests use pinned lm-detector / dubias MIT sources.
+   ModelTrace remains available for legacy analysis. See vendor/README.md for provenance. */
 const Trace = (() => {
   let bankPromise = null;
+  let detectorPromise = null;
   let loadedBank = null;
   let manualDraft = null;
+  const historyPrefix = "modeltool-trace-history:";
+  const historyLimit = 50;
 
   function manual() {
     if (!manualDraft) manualDraft = { challenges: generateChallenges(3), answers: ["", "", ""], claimed: "" };
@@ -15,7 +16,7 @@ const Trace = (() => {
   function manualHtml() {
     const draft = manual();
     return `<div class="panel-bd">
-      <div class="manual-intro"><span class="entry-kicker">不需要接口或密钥</span><h2>复制题目，把回答贴回来</h2><p>每道题都新开一个对话，使用同一个模型，关闭工具、联网和代码执行。只粘贴模型的数字回答。</p></div>
+      <div class="manual-intro"><div class="manual-heading"><div><span class="entry-kicker">不需要接口或密钥</span><h2>复制题目，把回答贴回来</h2></div><button class="btn btn-ghost btn-sm" type="button" data-action="reset-manual">${UI.icon("refresh")} 换一组题目</button></div><p>每道题都新开一个对话，使用同一个模型，关闭工具、联网和代码执行。题目会混合使用不同语言，请保持原文，不要翻译。只粘贴模型的数字回答。</p></div>
       <label class="field manual-claimed"><span>你正在使用的模型 ID（可选）</span><input id="manual-claimed" maxlength="120" autocomplete="off" placeholder="例如 gpt-6.1-sol，不确定可以留空" value="${UI.esc(draft.claimed)}"></label>
       <div class="manual-steps">${draft.challenges.map((challenge, index) => `<section class="manual-step">
         <div class="manual-step-head"><h3><span>${index + 1}</span> 第 ${index + 1} 道数字题</h3><button class="btn btn-ghost btn-sm" type="button" data-action="copy-manual-prompt" data-index="${index}">${UI.icon("doc")} 复制题目</button></div>
@@ -23,7 +24,9 @@ const Trace = (() => {
         <label class="field"><span>粘贴第 ${index + 1} 题的模型回答</span><textarea id="manual-answer-${index}" data-manual-answer="${index}" rows="5" maxlength="60000" placeholder="把数字序列粘贴到这里…" aria-describedby="manual-count-${index}">${UI.esc(draft.answers[index])}</textarea></label>
         <p class="manual-count" id="manual-count-${index}" aria-live="polite">尚未粘贴回答</p>
       </section>`).join("")}</div>
-      <p class="note">建议完成 3 题，至少 1 题有效才可分析。数字数量只用于检查是否足够，不能确认回答来自哪个模型。原始回答只留在当前页面，刷新后清空；摘要结果会留在本次浏览会话中。</p>
+      <p class="note">建议完成 3 题，至少 1 题有效才可查看候选；不足 3 题不计算置信度。首次分析会从本站下载约 ${referenceInfo().downloadMB} MB 参考数据，数字回答在浏览器本地分析。原始回答只留在当前页面，刷新后清空；摘要结果会留在本次浏览会话中。</p>
+      <p class="note">参考库更新（${UI.esc(referenceInfo().builtAt || "未加载")}）：当前为 ${referenceInfo().models.length} 个参考模型，包含 ${referenceInfo().models.filter((model) => model.family === "gemini").length} 个 Gemini 型号；参考文件约 ${referenceInfo().downloadMB} MB。原说明中的 5.8 MB 为旧版文件大小。</p>
+      <p class="note">检测摘要也会保存在本浏览器的历史检测记录中。</p>
       <div id="manual-error" role="alert"></div><div class="entry-actions"><button class="btn btn-primary" type="button" data-action="analyze-manual">分析已粘贴的回答</button><button class="btn btn-ghost" type="button" data-action="reset-manual">换一组题目</button></div>
     </div>`;
   }
@@ -72,11 +75,13 @@ const Trace = (() => {
     if (panel) { panel.innerHTML = manualHtml(); manual().challenges.forEach((_, index) => updateManualCount(index)); }
   }
 
-  function makePayload(outputs, bank, claimed, method) {
-    return Object.assign({}, analyze(outputs, bank), {
-      engine: "modeltrace-v6",
+  async function makePayload(outputs, bank, claimed, method) {
+    return Object.assign({}, await analyze(outputs, bank), {
+      engine: "lm-detector-v2",
       claimed,
-      known: bank.models.some((model) => model.id === claimed),
+      known: !!baselineId(claimed, bank),
+      baseline_model: baselineId(claimed, bank),
+      source_revision: bank.source.revision,
       built_at: String(bank.built_at || "").slice(0, 10),
       model_count: bank.models.length,
       errors: [], method, at: Engine.now()
@@ -90,26 +95,62 @@ const Trace = (() => {
       throw new Error("请先粘贴至少一道有效回答。每道题下方会显示已识别的数字数量。");
     }
     const claimed = draft.claimed.trim();
-    const payload = makePayload(outputs, await loadBank(), claimed, "manual");
+    if (typeof TestUsage !== "undefined") TestUsage.start("trace_manual");
+    const payload = await makePayload(outputs, await loadBank(), claimed, "manual");
     remember(payload);
     return payload;
   }
 
-  function generateChallenges(count) { return ModelTraceCore.generateChallenges(count || 3); }
-  function parseNumbers(text) { return ModelTraceCore.parseNumbers(text); }
+  function generateChallenges(count) { return LMFingerprintCore.generateChallenges(count || 3); }
+  function parseNumbers(text) { return LMFingerprintCore.parseNumbers(text); }
 
   function minimumCount(expected) {
     return expected ? Math.max(80, Math.ceil(expected * 0.55)) : 80;
   }
 
-  function analyze(outputs, bank) { return ModelTraceCore.analyzeGlobalOutputs(outputs, bank); }
+  async function analyze(outputs, bank) {
+    if (!bank.detector_file) return ModelTraceCore.analyzeGlobalOutputs(outputs, bank);
+    const detector = await loadDetector(bank);
+    const result = LMFingerprintCore.analyzeSharedOutputs(outputs, bank, detector, { allowPartial: true });
+    const familyProbability = typeof result.probability === "number"
+      ? result.results.filter((item) => item.family === result.family_prediction).reduce((sum, item) => sum + item.probability, 0) : null;
+    return { ...result, decision: result.decision || "ranking", detector_method: result.method,
+      family_probability: familyProbability, runner_up: result.results[1]?.probability ?? null };
+  }
+
+  function baselineId(claimed, bank = loadedBank) {
+    if (!bank || typeof claimed !== "string") return "";
+    if (bank.models.some((model) => model.id === claimed)) return claimed;
+    const alias = Object.prototype.hasOwnProperty.call(bank.aliases || {}, claimed) ? bank.aliases[claimed] : "";
+    return alias && bank.models.some((model) => model.id === alias) ? alias : "";
+  }
+
+  function isTokenReference(claimed) {
+    return !baselineId(claimed) && typeof TokenTrace !== "undefined" && !!TokenTrace.referenceId(claimed);
+  }
+
+  function loadDetector(bank) {
+    if (!detectorPromise) {
+      detectorPromise = fetch(bank.detector_file + "?v=" + bank.detector_sha256.slice(0, 12)).then(async (response) => {
+        if (!response.ok) throw new Error("指纹参考数据没有加载成功，请稍后重试");
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (value) => value.toString(16).padStart(2, "0")).join("");
+        if (digest !== bank.detector_sha256) throw new Error("指纹参考数据校验失败，请刷新页面重试");
+        const detector = LMFingerprintCore.decodeDetector(bytes);
+        if (detector.source_reference_sha256 !== bank.source.reference_sha256 || detector.rerank_version !== bank.rerank_version || !LMFingerprintCore.supportsSharedDetector(bank, detector)) throw new Error("指纹库与检测器版本不一致，请刷新页面重试");
+        return detector;
+      }).catch((error) => { detectorPromise = null; throw error; });
+    }
+    return detectorPromise;
+  }
 
   function loadBank() {
     if (!bankPromise) {
-      bankPromise = fetch("data/trace-bank.json?v=20261127-v6").then((response) => {
+      bankPromise = fetch("data/lm-fingerprint-bank.json?v=20261219-rerank2").then((response) => {
         if (!response.ok) throw new Error("指纹库没有加载成功");
         return response.json();
       }).then((bank) => {
+        if (!Array.isArray(bank.models) || !bank.models.length || bank.detector_file !== "data/lm-fingerprint-detector.bin" || !/^[a-f0-9]{64}$/.test(bank.detector_sha256 || "")) throw new Error("指纹库格式不正确，请刷新页面重试");
         loadedBank = bank;
         return bank;
       }).catch((error) => {
@@ -121,23 +162,42 @@ const Trace = (() => {
   }
 
   function models() {
-    const entries = (loadedBank?.models || []).map((model) => ({ id: model.id, name: model.display_name || model.id }));
-    if (typeof TokenTrace !== "undefined") {
-      for (const ref of TokenTrace.references) {
-        const id = ref.slice(ref.indexOf("/") + 1);
-        entries.push({ id, name: id, reference: true });
-      }
-    }
+    const entries = (loadedBank?.models || []).map((model) => ({ id: model.id, name: model.display_name || model.id, family: model.family }));
     const order = new Map(DATA.models.map((model, index) => [model.id, index]));
-    return entries.sort((a, b) => (order.get(a.id) ?? 10000) - (order.get(b.id) ?? 10000)).map((entry) => {
-      const preset = DATA.models.find((model) => model.id === entry.id);
-      return { ...preset, ...entry, name: (preset?.name || entry.name) + (entry.reference ? "（参考比对）" : ""),
+    const modelOrder = (a, b) => (order.get(a.id) ?? 10000) - (order.get(b.id) ?? 10000);
+    entries.sort(modelOrder);
+    const preferredFamilies = ["gpt", "claude", "gemini", "grok", "deepseek"];
+    const otherFamilies = [...new Set(entries.map((model) => model.family))].filter((family) => !preferredFamilies.includes(family));
+    const families = new Map([...preferredFamilies, ...otherFamilies].map((family, index) => [family, index]));
+    const version = (model) => model.id.match(/\d+(?:\.\d+)*/)?.[0] || "0";
+    // Helium 没有数字版本号，仅在下拉列表的 Gemini 组内置顶。
+    const familyPriority = (model) => model.id === "gemini-helium" ? 0 : 1;
+    return entries.sort((a, b) => families.get(a.family) - families.get(b.family)
+      || familyPriority(a) - familyPriority(b)
+      || version(b).localeCompare(version(a), undefined, { numeric: true }) || modelOrder(a, b)).map((entry) => {
+      const preset = entry.id === "gemini-helium"
+        ? { name: "Gemini Helium", short: "Ge", color: "#1d4ed8" }
+        : DATA.models.find((model) => model.id === entry.id);
+      return { ...preset, ...entry, name: preset?.name || entry.name,
         short: preset?.short || entry.id[0].toUpperCase(), color: preset?.color || "#64748b" };
     });
   }
 
+  function modelLabel(label, id) {
+    const name = UI.esc(label);
+    return id === "gemini-helium" || id === "gpt-6.3-astra"
+      ? name + ' <span class="trace-new-badge" title="新收录的指纹模型">NEW</span>'
+      : name;
+  }
+
+  function referenceInfo() {
+    return { models: loadedBank?.models || [], builtAt: String(loadedBank?.built_at || "").slice(0, 10),
+      downloadMB: loadedBank?.detector_bytes ? (loadedBank.detector_bytes / 1000000).toFixed(1) : "—",
+      families: [...new Set((loadedBank?.models || []).map((model) => model.family_name))] };
+  }
+
   function percent(value) {
-    return (Number(value) * 100).toFixed(1) + "%";
+    return typeof value === "number" && Number.isFinite(value) ? (value * 100).toFixed(1) + "%" : "—";
   }
 
   function remembered() {
@@ -149,24 +209,74 @@ const Trace = (() => {
     }
   }
 
-  function remember(payload) {
+  function remember(payload, baseUrl) {
     try { sessionStorage.setItem("modeltool-trace-last", JSON.stringify(payload)); } catch (err) { /* 结果只是本页展示，存不下也不影响检测。 */ }
+    if (payload.coverage === "unsupported") return;
+    try {
+      const id = Date.now() + "-" + crypto.randomUUID();
+      const fields = ["engine", "method", "at", "claimed", "known", "baseline_model", "coverage", "reference_only",
+        "prediction", "prediction_name", "probability", "family_prediction_name", "family_probability", "decision",
+        "used_outputs", "target_outputs", "model_count", "built_at", "source_revision", "reference_model", "split_half_jsd",
+        "unknown_probability", "runner_up_probability"];
+      const pick = (item, keys) => Object.fromEntries(keys
+        .filter((key) => item[key] === null || ["string", "number", "boolean"].includes(typeof item[key]))
+        .map((key) => [key, item[key]]));
+      const result = pick(payload, fields);
+      if (result.method === "api" && baseUrl) {
+        try {
+          const url = new URL(baseUrl);
+          if (["http:", "https:"].includes(url.protocol) && url.host) result.relay_host = url.host;
+        } catch (_) { /* Older or incomplete configurations have no source label. */ }
+      }
+      result.results = payload.results.map((row) => ({
+        ...pick(row, ["model", "display_name", "family", "family_name", "probability", "jsd"]),
+        comparison: pick(row.comparison || {}, ["comparableCellCount"])
+      }));
+      result.diagnostics = (payload.diagnostics || []).map((row) => pick(row, ["index", "parsed_numbers", "accepted"]));
+      if (payload.reference_comparison) {
+        result.reference_comparison = pick(payload.reference_comparison, ["verdict", "meanJsd", "comparableCellCount"]);
+      }
+      if (payload.evidence) result.evidence = pick(payload.evidence, ["reason"]);
+      result.omittedCount = payload.errors?.length || 0;
+      localStorage.setItem(historyPrefix + id, JSON.stringify(result));
+      historyIds().slice(historyLimit).forEach((oldId) => localStorage.removeItem(historyPrefix + oldId));
+    } catch (_) { /* Browser storage may be blocked or full. Keep the live result available. */ }
+  }
+
+  function historyIds() {
+    return Object.keys(localStorage).filter((key) => key.startsWith(historyPrefix))
+      .map((key) => key.slice(historyPrefix.length)).sort().reverse();
+  }
+
+  function historyResult(id) {
+    try {
+      const result = JSON.parse(localStorage.getItem(historyPrefix + id));
+      return result && Array.isArray(result.results) ? result : null;
+    } catch (_) { return null; }
+  }
+
+  function historyRecords() {
+    try {
+      return historyIds().slice(0, historyLimit).map((id) => ({ id, result: historyResult(id) }))
+        .filter(({ result }) => result);
+    } catch (_) { return []; }
   }
   function clearResult() {
     try { sessionStorage.removeItem("modeltool-trace-last"); } catch (err) { /* 会话存储不可用时无需清理。 */ }
   }
 
-  function resultHtml(payload) {
+  function resultHtml(payload, { history = false } = {}) {
     if (!payload || !payload.results) return "";
-    if (payload.engine === "one-token" || payload.coverage === "unsupported") return TokenTrace.resultHtml(payload, UI.esc);
+    const buttons = payload.prediction && typeof Poster !== "undefined" ? Poster.buttons() : "";
+    if (payload.engine === "one-token" || payload.coverage === "unsupported") return TokenTrace.resultHtml(payload, UI.esc, buttons);
     const known = payload.known === true;
     const identity = ReportQuality.fingerprint(payload);
     const headline = identity.label;
-    const confusionNote = ReportQuality.knownConfusion(payload) ? "GPT-6 Astra 与 GPT-6.1 Sol 是 ModelTrace 已知难以区分的组合，本次暂无法判断；下面保留原始候选占比。" : "";
+    const explanation = identity.explanation;
     const resultRows = payload.results.map((item, index) => `
       <tr class="${index === 0 ? "winner" : ""}">
         <td>${index + 1}</td>
-        <td><strong>${UI.esc(item.display_name)}</strong></td>
+        <td><strong>${modelLabel(item.display_name, item.model || item.display_name)}</strong></td>
         <td>${UI.esc(item.family_name)}</td>
         <td><div class="trace-prob"><i><span style="width:${Math.max(0, item.probability * 100)}%"></span></i><b>${percent(item.probability)}</b></div></td>
       </tr>`);
@@ -181,44 +291,48 @@ const Trace = (() => {
       : "没有提供模型 ID，或该 ID 不在库中。下面只列出库内最接近的候选，不能单独作为模型被替换的证据。";
     return `
       <article class="panel mt16">
-        <div class="panel-hd"><h3>${UI.icon("target")} 指纹对比结果</h3><span>${payload.method === "manual" ? "手动粘贴回答" : payload.shared ? "分享摘要" : "API 自动检测"}</span></div>
+        <div class="panel-hd trace-result-head"><h3>${UI.icon("target")} 指纹对比结果</h3>${buttons}<span>${payload.method === "manual" ? "手动粘贴回答" : payload.shared ? "分享摘要" : "API 自动检测"}</span></div>
+        ${buttons && !payload.shared ? '<p class="trace-share-info">生成海报或短链时，本站保存包含模型 ID、时间和前五名候选的检测摘要，持链接者可在短链生成后一年（365 天）内查看。</p>' : ""}
         ${payload.shared ? `<p class="trace-note">这是一份分享结果。链接和海报里没有密钥，也没有原始回答，候选只保留前几名。</p>` : ""}
         <div class="trace-summary">
-          <div><span>判断</span><strong>${UI.esc(headline)}</strong></div>
+          <div class="trace-identity-${identity.status} ${ReportQuality.identityColor(identity)}"><span>判断</span><strong>${UI.esc(headline)}</strong></div>
           <div><span>${payload.decision === "reject" ? "未匹配 · 仅列最近候选" : "最接近的模型"}</span><strong>${UI.esc(payload.prediction_name)} · ${percent(payload.probability)}</strong></div>
           <div><span>家族</span><strong>${UI.esc(payload.family_prediction_name)} · ${percent(payload.family_probability)}</strong></div>
         </div>
         <p class="trace-note">${payload.method === "manual" ? "你填写的" : "标注的"}模型 ID：${UI.esc(payload.claimed || "未填写")}。有效回答 ${payload.used_outputs}/3。${UI.esc(limit)}</p>
-        ${confusionNote ? `<p class="trace-note">${UI.esc(confusionNote)}</p>` : ""}
+        ${explanation ? `<p class="trace-note">${UI.esc(explanation)}</p>` : ""}
         ${payload.errors && payload.errors.length ? `<p class="trace-note">有 ${payload.errors.length} 次没有计入：${UI.esc(payload.errors[0])}</p>` : ""}
+        ${payload.omittedCount ? `<p class="trace-note">有 ${UI.esc(payload.omittedCount)} 次回答未计入本次检测。</p>` : ""}
         ${payload.engine === "modeltrace-v6" ? `<p class="trace-note">${payload.decision === "accept" ? "ModelTrace 已通过归因阈值" : "ModelTrace 未通过归因阈值"}；未知 / 库外概率 ${percent(payload.unknown_probability || 0)}。${UI.esc(payload.reject_reason_zh || "")}</p>` : ""}
+        ${payload.engine === "lm-detector-v2" ? `<p class="trace-note">${UI.esc(payload.evidence?.reason || "本次仅对参考库内候选进行排名，无法排除真实模型不在库中的情况。")}${payload.baseline_model && payload.baseline_model !== payload.claimed ? ` 宣称型号对应参考项：${UI.esc(payload.baseline_model)}；合并参考项不区分其内部版本。` : ""}置信度不是身份准确率；不足三份有效回答时不提供置信度。</p>` : ""}
         <div class="trace-steps">${checks}</div>
         <div class="table-wrap"><table class="grid">
-          <thead><tr><th>排序</th><th>候选模型</th><th>家族</th><th>归因占比</th></tr></thead>
+          <thead><tr><th>排序</th><th>候选模型</th><th>家族</th><th>候选占比</th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>
-        ${resultRows.length > 5 ? `<details class="trace-more"><summary>查看其余 ${resultRows.length - 5} 个候选</summary><div class="table-wrap"><table class="grid"><thead><tr><th>排序</th><th>候选模型</th><th>家族</th><th>归因占比</th></tr></thead><tbody>${resultRows.slice(5).join("")}</tbody></table></div></details>` : ""}
-        <div class="trace-explain"><h3>这个结果怎么理解？</h3><p>${UI.esc(ReportQuality.identityNote)} ${UI.esc(ReportQuality.ruleNote)}</p><p>算法比较回答中的数字分布与顺序特征，不读取模型的自我介绍。新版同时评估未知模型，未达阈值时拒绝归因；上下文、隐藏系统提示和推理设置都可能影响结果。</p><p>复测时保持同一个模型和设置，每题新开对话。多次结果一致时，再结合协议检测和真实任务表现判断。</p>${payload.used_outputs < 3 ? `<p>本次只有 ${payload.used_outputs} 道有效回答，建议补足三题后再比较。</p>` : ""}</div>
-        ${payload.shared ? `<div class="entry-actions trace-note"><a class="btn btn-primary" href="trace.html?mode=manual">检测我正在用的模型</a><a class="btn btn-ghost" href="trace.html">使用 API 自动检测</a></div>` : `<div class="entry-actions trace-note"><button class="btn btn-ghost" type="button" data-action="${payload.method === "manual" ? "reset-manual" : "retest-trace"}">${UI.icon("refresh")} ${payload.method === "manual" ? "换一组题目复测" : "用当前接口设置复测"}</button></div>`}
-        <p class="trace-note">算法和指纹库来自 <a href="https://github.com/xqy2006/ModelTrace" target="_blank" rel="noopener noreferrer">ModelTrace</a>${payload.model_count ? `，库内共 ${payload.model_count} 个模型` : ""}${payload.built_at ? `，建库时间 ${UI.esc(payload.built_at)}` : ""}。${payload.method === "manual" ? "本次回答由用户粘贴，本站未核验其来源。" : ""}</p>
+        ${resultRows.length > 5 ? `<details class="trace-more"><summary>查看其余 ${resultRows.length - 5} 个候选</summary><div class="table-wrap"><table class="grid"><thead><tr><th>排序</th><th>候选模型</th><th>家族</th><th>候选占比</th></tr></thead><tbody>${resultRows.slice(5).join("")}</tbody></table></div></details>` : ""}
+        <div class="trace-explain"><h3>这个结果怎么理解？</h3><p>${UI.esc(ReportQuality.identityNote)} ${UI.esc(ReportQuality.ruleNote)}</p><p>算法比较回答中的数字分布与顺序特征，不读取模型的自我介绍。${payload.engine === "lm-detector-v2" ? "当前检测器只对库内模型排名，不能识别所有库外模型，也不能证明模型真假或是否量化。" : "ModelTrace 同时评估未知模型，未达阈值时拒绝归因。"}上下文、隐藏系统提示和推理设置都可能影响结果。</p><p>复测时保持同一个模型和设置，每题新开对话。多次结果一致时，再结合协议检测和真实任务表现判断。</p>${payload.used_outputs < 3 ? `<p>本次只有 ${payload.used_outputs} 道有效回答，建议补足三题后再比较。</p>` : ""}</div>
+        ${history ? "" : payload.shared ? `<div class="entry-actions trace-note"><a class="btn btn-primary" href="trace.html?mode=manual">检测我正在用的模型</a><a class="btn btn-ghost" href="trace.html">使用 API 自动检测</a></div>` : `<div class="entry-actions trace-note"><button class="btn btn-ghost" type="button" data-action="${payload.method === "manual" ? "reset-manual" : "retest-trace"}">${UI.icon("refresh")} ${payload.method === "manual" ? "换一组题目复测" : "用当前接口设置复测"}</button></div>`}
+        <p class="trace-note">${payload.engine === "lm-detector-v2" ? `算法和参考库来自 <a href="https://github.com/Ikaleio/dubias" target="_blank" rel="noopener noreferrer">lm-detector / dubias</a>（MIT），部分原始数据来自 ModelTrace。<a href="vendor/lm-detector/NOTICE.txt" target="_blank" rel="noopener noreferrer">来源与许可</a>` : `算法和指纹库来自 <a href="https://github.com/xqy2006/ModelTrace" target="_blank" rel="noopener noreferrer">ModelTrace</a>`}${payload.model_count ? `，库内共 ${payload.model_count} 个模型` : ""}${payload.built_at ? `，建库时间 ${UI.esc(payload.built_at)}` : ""}。${payload.method === "manual" ? "本次回答由用户粘贴，本站未核验其来源。" : ""}</p>
       </article>`;
   }
 
   async function run(modelId, onProgress) {
     const cfg = Store.api();
     const claimed = (cfg.modelOverride || modelId || "").trim();
-    if (typeof TokenTrace !== "undefined" && TokenTrace.referenceId(claimed)) {
+    const bank = await loadBank();
+    if (isTokenReference(claimed)) {
       const payload = await TokenTrace.run(claimed, cfg, onProgress);
-      remember(payload);
+      remember(payload, cfg.baseUrl);
       return payload;
     }
-    const bank = await loadBank();
-    if (!bank.models.some((entry) => entry.id === claimed)) {
+    if (!baselineId(claimed, bank)) {
       const payload = { engine: "unsupported", coverage: "unsupported", claimed, known: false,
         method: "api", used_outputs: 0, results: [], diagnostics: [], errors: [], at: Engine.now() };
       remember(payload);
       return payload;
     }
+    await loadDetector(bank);
     const challenges = generateChallenges(6);
     const outputs = [];
     const attempts = [];
@@ -233,7 +347,9 @@ const Trace = (() => {
           apiKey: cfg.apiKey,
           model: claimed,
           user: challenge.prompt,
-          bare: true
+          bare: true,
+          long: true,
+          requireComplete: true
         });
         const numbers = parseNumbers(text);
         const minimum = minimumCount(challenge.expected_count);
@@ -249,12 +365,12 @@ const Trace = (() => {
       if (onProgress) onProgress({ index, total: challenges.length, valid: outputs.length, target, state: "已收到" });
     }
     if (!outputs.length) throw new Error(errors[0] || "没有获得可分析的数字序列");
-    const payload = makePayload(outputs, bank, claimed, "api");
+    const payload = await makePayload(outputs, bank, claimed, "api");
     payload.errors = errors;
     payload.diagnostics = attempts;
-    remember(payload);
+    remember(payload, cfg.baseUrl);
     return payload;
   }
 
-  return { generateChallenges, parseNumbers, analyze, loadBank, models, resultHtml, remembered, clearResult, run, minimumCount, manual, manualHtml, bindManual, resetManual, analyzeManual };
+  return { generateChallenges, parseNumbers, analyze, loadBank, baselineId, isTokenReference, models, modelLabel, referenceInfo, resultHtml, remembered, clearResult, run, minimumCount, manual, manualHtml, bindManual, resetManual, analyzeManual, historyRecords, historyResult, historyLimit };
 })();

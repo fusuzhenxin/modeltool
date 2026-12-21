@@ -36,7 +36,7 @@ class SiteTests(unittest.TestCase):
         token = (self.db.directory / "setup.token").read_text()
         result = self.client.post("/api/auth/setup", json={"username": "admin", "password": "temporary-test-password", "token": token})
         self.headers = {"X-CSRF-Token": result.json()["csrf"]}
-        self.station = self.post("stations", {"name": "本站题组测试", "base_url": "https://site-fixture.example/v1", "api_key": "sk-site-secret", "models": ["fixture-model", "gpt-5.4", "deepseek-chat"], "daily_calls": 1000, "daily_tokens": 1000000}).json()
+        self.station = self.post("stations", {"name": "本站题组测试", "base_url": "https://site-fixture.example/v1", "api_key": "sk-site-secret", "models": ["fixture-model", "gpt-5.4", "deepseek-chat", "gemini-helium"], "daily_calls": 1000, "daily_tokens": 1000000}).json()
         self.client.put("/api/admin/settings", headers=self.headers, json={"daily_calls": 1000, "daily_tokens": 1000000, "paused": False})
         self.calls = []
 
@@ -46,7 +46,7 @@ class SiteTests(unittest.TestCase):
     def post(self, path, body):
         return self.client.post("/api/admin/" + path, headers=self.headers, json=body)
 
-    def fake(self, url, headers, payload):
+    def fake(self, url, headers, payload, *, numeric=False):
         self.calls.append(payload)
         messages = payload["messages"]
         user = messages[-1]["content"]
@@ -58,7 +58,7 @@ class SiteTests(unittest.TestCase):
             q = next(q for q in self.questions if q["stem"] in user)
             correct = q["options"][q["answer"]]
             answer = next(letter for letter, text in re.findall(r"^([A-D])\. (.*)$", user, re.M) if text == correct)
-        elif "禁止调用或借助任何工具" in user:
+        elif numeric or "禁止调用或借助任何工具" in user:
             answer = ", ".join(str((i * 73 + len(self.calls) * 41) % 355 + 1) for i in range(330))
         elif "HTML" in user or "SVG" in user or "Three.js" in user:
             answer = '<html><body><svg><circle/><path/></svg><script>requestAnimationFrame(draw)</script></body></html>'
@@ -431,20 +431,32 @@ class SiteTests(unittest.TestCase):
         self.assertEqual(report["score"], 100)
 
     def test_fingerprint_uses_existing_bank_and_bare_numeric_challenges(self):
-        report = self.run_test("site_trace", model="gpt-5.4")["result"]
+        for model in ("gpt-5.4", "gemini-helium"):
+            with self.subTest(model=model):
+                self.calls.clear()
+                self.check_numeric_trace(model)
+
+    def check_numeric_trace(self, model):
+        def numeric(url, headers, payload):
+            # The active detector varies the language of its challenges.
+            return self.fake(url, headers, payload, numeric=True)
+        report = self.run_test("site_trace", model=model, transport=numeric)["result"]
         trace = report["sections"][0]
         self.assertEqual(trace["used_outputs"], 3)
         self.assertEqual(report["request_count"], 3)
         self.assertGreater(len(trace["results"]), 2)
         self.assertTrue(trace["known"])
-        self.assertEqual(trace["engine"], "modeltrace-v6")
-        self.assertEqual(trace["model_count"], 22)
+        self.assertEqual(trace["engine"], "lm-detector-v2")
+        self.assertEqual(trace["model_count"], 86)
+        self.assertEqual(trace["baseline_model"], model)
         self.assertIsNone(report["ability"])
         for payload in self.calls:
             self.assertNotIn("temperature", payload)
             self.assertEqual(payload["max_tokens"], 8192)
             self.assertEqual(len(payload["messages"]), 1)
-            self.assertIn("禁止调用或借助任何工具", payload["messages"][0]["content"])
+            self.assertEqual(payload["model"], model)
+            self.assertEqual(payload["messages"][0]["role"], "user")
+            self.assertIn("355", payload["messages"][0]["content"])
 
     def test_single_token_fingerprint_uses_worker_budgets_and_stays_reference_only(self):
         report = self.run_test("site_trace", model="deepseek-chat")["result"]

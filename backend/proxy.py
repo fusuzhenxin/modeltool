@@ -14,9 +14,44 @@ from .runner import resolve_public
 _slots = threading.BoundedSemaphore(8)
 
 
-async def live_events(stream):
+def observe_success(observer, status, body):
+    if not observer or not 200 <= status < 300:
+        return
+    try:
+        import serve
+        text=body.decode('utf-8','replace')
+        if not text.lstrip().startswith(('{','[')):
+            complete=False
+            for line in text.splitlines():
+                if not line.startswith('data:'):continue
+                raw=line[5:].strip()
+                if raw=='[DONE]':complete=True;break
+                try:
+                    event=json.loads(raw)
+                    if event.get('type')=='message_stop' or any(c.get('finish_reason') is not None for c in event.get('choices',[])):
+                        complete=True
+                except (ValueError,AttributeError):pass
+            if not complete:
+                return
+            _,body=serve._collapse_stream(status,body,{'content-type':'text/event-stream'},False)
+        data=json.loads(body)
+        if not isinstance(data,dict) or data.get('error'):
+            return
+        content=data.get('content') or (data.get('choices') or [{}])[0].get('message',{}).get('content') or (data.get('choices') or [{}])[0].get('text')
+        valid = bool(content.strip()) if isinstance(content,str) else isinstance(content,list) and any(
+            isinstance(part,str) and part.strip() or isinstance(part,dict) and isinstance(part.get('text'),str) and part['text'].strip()
+            for part in content)
+        if valid:
+            observer()
+    except Exception:
+        # Optional points accounting must not interrupt a model response.
+        return
+
+
+async def live_events(stream, observer=None):
     stream.start()
     last = time.monotonic()
+    status, chunks = 0, []
     try:
         yield b": connected\n\n"
         while True:
@@ -31,6 +66,12 @@ async def live_events(stream):
                     last = time.monotonic()
                 await asyncio.sleep(.1)
                 continue
+            if observer:
+                if event['type']=='status':status=event['status']
+                elif event['type']=='chunk':chunks.append(event['text'])
+                elif event['type']=='end':
+                    from starlette.concurrency import run_in_threadpool
+                    await run_in_threadpool(observe_success,observer,status,''.join(chunks).encode())
             yield frame(event)
             last = time.monotonic()
             if event["type"] in ("end", "error"):
@@ -39,7 +80,7 @@ async def live_events(stream):
         stream.close()
 
 
-def forward_browser(kind, raw):
+def forward_browser(kind, raw, observer=None):
     import serve
     if not _slots.acquire(blocking=False):
         return JSONResponse({"error": {"message": "检测请求较多，请稍后重试"}}, status_code=429)
@@ -55,7 +96,7 @@ def forward_browser(kind, raw):
             raise ValueError()
         if kind == "chat" and data.get("streamResponse") is True:
             stream = ChatStream(data, serve.target_url, resolve_public, _slots.release)
-            response = StreamingResponse(live_events(stream), media_type="text/event-stream", headers=STREAM_HEADERS)
+            response = StreamingResponse(live_events(stream, observer), media_type="text/event-stream", headers=STREAM_HEADERS)
             handed_off = True
             return response
         url = serve.target_url(base)
@@ -89,6 +130,7 @@ def forward_browser(kind, raw):
             raise ValueError()
         if key:
             body = body.replace(key.encode(), b"[redacted]")
+        observe_success(observer,status,body)
         if kind == "probe":
             text = body.decode("utf-8", "replace")
             try:

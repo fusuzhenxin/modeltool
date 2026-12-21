@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 const root = path.join(__dirname, '..');
 const samples = JSON.parse(fs.readFileSync(path.join(root, 'data/token-reference-samples.json')));
-const modelBank = JSON.parse(fs.readFileSync(path.join(root, 'data/trace-bank.json')));
+const modelBank = JSON.parse(fs.readFileSync(path.join(root, 'data/lm-fingerprint-bank.json')));
 function setup(respond) {
   const calls = [], storage = new Map();
   const ctx = vm.createContext({ crypto: webcrypto, AbortController, setTimeout, clearTimeout,
@@ -29,30 +29,33 @@ function setup(respond) {
 }
 test('按精确版本路由，GPT/Claude 不借用单词示例，未知版本不花费模型请求', async () => {
   const {Trace,TokenTrace,calls} = setup();
-  assert.equal(modelBank.models.length,22);
+  assert.equal(modelBank.models.length,86);
   assert.equal(TokenTrace.referenceId('google/gemini-2.5-flash'),'google/gemini-2.5-flash');
   for (const id of ['gpt-4o','claude-sonnet-4.5','kimi-k3.1','qwen3-max','gemini-3-pro','glm-5','grok-4']) {
     assert.equal(TokenTrace.referenceId(id),null);
   }
   const result = await Trace.run('kimi-k3.1');
   assert.equal(result.coverage,'unsupported');
-  assert.equal((await Trace.run('gpt-4o')).coverage,'unsupported');
+  assert.equal((await Trace.run('gpt-4o-unknown')).coverage,'unsupported');
   assert.equal(calls.length,0);
 });
-test('模型选项与两个指纹库同步，新增 GPT 靠前且示例版本可直接选择', async () => {
+test('模型选项与数字参考库同步，单词示例保留独立路由', async () => {
   const { Trace, TokenTrace } = setup();
   await Trace.loadBank();
   const options = Trace.models();
   const ids = options.map(m => m.id);
-  assert.equal(ids.length,29);
-  assert.equal(new Set(ids).size,29);
-  assert.equal(ids[0],'gpt-6.2-astra');
+  assert.equal(ids.length,modelBank.models.length);
+  assert.equal(new Set(ids).size,modelBank.models.length);
+  assert.equal(ids[0],'gpt-6.3-astra');
+  assert.equal(ids.filter(id => id === 'gemini-helium').length,1);
+  assert.equal(options.find(model => model.family === 'gemini').id, 'gemini-helium');
   for (const model of modelBank.models) assert.ok(ids.includes(model.id),model.id);
   for (const ref of TokenTrace.references) {
-    const option=options.find(m => m.id===ref.slice(ref.indexOf('/')+1));
-    assert.ok(option,ref); assert.match(option.name,/参考比对/);
+    assert.equal(TokenTrace.referenceId(ref),ref);
+    assert.ok(Trace.isTokenReference(ref),ref);
   }
-  assert.ok(!ids.includes('kimi-k3.1-pro'));
+  assert.ok(ids.includes('kimi-k3.1-pro'));
+  assert.ok(ids.includes('gpt-4o'));
 });
 test('单词采样沿用代理、固定协议与调用量，不保存密钥且不产生正式身份结论', async () => {
   const {Trace,TokenTrace,calls,storage,ReportQuality,Poster,SiteReport} = setup(body => {
@@ -72,7 +75,7 @@ test('单词采样沿用代理、固定协议与调用量，不保存密钥且�
   const report=Poster.fromTrace(result), shared=Poster.unpack(Poster.pack(report));
   assert.equal(shared.view.engine,'one-token'); assert.equal(shared.view.reference_only,true);
   assert.equal(shared.view.reference_comparison.meanJsd,result.reference_comparison.meanJsd);
-  assert.equal(shared.title,'暂无法判断');
+  assert.equal(shared.title,'示例基准，仅供参考');
   for (const html of [TokenTrace.resultHtml(shared.view,String),SiteReport.trace(result,String)]) {
     assert.match(html,/参考比对/); assert.match(html,/不作身份判定/); assert.match(html,/CC-BY-4.0/);
     assert.doesNotMatch(html,/第一候选占比|有效回答.*\/3/);

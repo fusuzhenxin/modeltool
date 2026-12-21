@@ -10,8 +10,9 @@ const AdminBulk = {
     ads: [["enable", "批量启用"], ["disable", "批量停用"], ["delete", "批量删除"]],
     proposals: [["scheduled", "设为已排期"], ["testing", "设为测试中"], ["completed", "设为已完成"], ["deferred", "暂不处理"], ["collecting", "恢复征集"], ["show", "批量公开"], ["hide", "批量隐藏"], ["pin", "批量置顶"], ["unpin", "取消置顶"]]
   },
-  choose(selected, ids, checked) {
-    if (checked && new Set([...selected, ...ids]).size > 100) throw new Error("一次最多选择 100 条，请分批处理");
+  limit(kind) { return kind === "proposals" ? 200 : 100; },
+  choose(selected, ids, checked, kind) {
+    if (checked && new Set([...selected, ...ids]).size > this.limit(kind)) throw new Error(`一次最多选择 ${this.limit(kind)} 条，请分批处理`);
     for (const id of ids) checked ? selected.add(id) : selected.delete(id);
   },
   exclusionFields() {
@@ -80,8 +81,8 @@ const AdminBulk = {
     const check = `<input type="checkbox" data-bulk-page aria-label="选择本页全部记录" ${all ? "checked" : ""}>`;
     return table([check, ...head], rows.map((html, i) => html.replace("<tr>", `<tr${selected.has(shown[i].id) ? ' class="bulk-selected"' : ""}><td class="bulk-check"><input type="checkbox" data-bulk-id="${esc(shown[i].id)}" aria-label="选择${esc(shown[i].name || shown[i].title || shown[i].model || "记录")}" ${selected.has(shown[i].id) ? "checked" : ""}></td>`)));
   },
-  toolbar(kind, selected, total) {
-    return `<div class="bulk-toolbar" aria-label="批量操作"><div class="bulk-selection"><strong>已选 <span id="bulk-count" aria-live="polite">${selected.size}</span> 条</strong><button class="text-btn" data-action="bulk-filter" ${!total ? "disabled" : ""}>${total > 100 ? "选择筛选结果前 100 条" : "全选筛选结果"}</button><button class="text-btn" data-action="bulk-clear" ${!selected.size ? "disabled" : ""}>清空</button><small>支持跨页选择 · 最多 100 条</small></div><div class="bulk-actions">${(AdminBulk.actions[kind] || []).map(([action, label]) => `<button type="button" class="btn small${action === "delete" ? " bulk-danger" : ""}" data-action="bulk-open" data-operation="${action}" ${!selected.size ? "disabled" : ""}>${label}</button>`).join("")}</div></div>`;
+  toolbar(kind, selected, total, pageOnly = false) {
+    return `<div class="bulk-toolbar" aria-label="批量操作"><div class="bulk-selection"><strong>已选 <span id="bulk-count" aria-live="polite">${selected.size}</span> 条</strong><button class="text-btn" data-action="bulk-filter" ${!total ? "disabled" : ""}>${pageOnly && total <= this.limit(kind) ? "选择本页全部记录" : total > this.limit(kind) ? `选择${pageOnly ? "本页" : "筛选结果"}前 ${this.limit(kind)} 条` : "全选筛选结果"}</button><button class="text-btn" data-action="bulk-clear" ${!selected.size ? "disabled" : ""}>清空</button><small>支持跨页选择 · 最多 ${this.limit(kind)} 条</small></div><div class="bulk-actions">${(AdminBulk.actions[kind] || []).map(([action, label]) => `<button type="button" class="btn small${action === "delete" ? " bulk-danger" : ""}" data-action="bulk-open" data-operation="${action}" ${!selected.size ? "disabled" : ""}>${label}</button>`).join("")}</div></div>`;
   },
   explanation(kind, action) {
     if (kind === "schedules" && action === "run") return "按各计划已保存的站点、模型和检测参数立即加入队列，使用对应 Key 的额度。同站同模型的不同项目依次执行，相同任务已在排队或运行时会跳过。此操作不改变计划启停状态和下次执行时间。";

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>潮汐拍子 · 章鱼鼓手</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#052b36;color:#fff5dd;font:16px system-ui,sans-serif}main{width:min(94vw,840px);padding:24px 0}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}small{color:#83cfc5;letter-spacing:.18em}h1{margin:4px 0 16px;font-size:clamp(24px,5vw,38px);letter-spacing:.1em}svg{display:block;width:100%;border-radius:24px;background:#10505b}footer{padding:16px 2px;flex-wrap:wrap}button{font:inherit;border:1px solid #8ed4cb;color:#fff5dd;background:#124c55;padding:8px 18px;border-radius:20px;cursor:pointer}button:disabled{opacity:.38;cursor:default}#status{font-variant-numeric:tabular-nums;color:#bce5dc}
+</style>
+</head>
+<body><main>
+<header><div><small>潮 间 带 音 乐 社</small><h1>潮汐拍子</h1></div><small>DUET / 01</small></header>
+<svg viewBox="0 0 760 460" role="img" aria-label="章鱼舒展八条腕足，其中两条交替敲响左右小鼓，鼓面随敲击泛起波纹">
+<defs>
+<linearGradient id="sea" x2="0" y2="1"><stop stop-color="#17606b"/><stop offset="1" stop-color="#093443"/></linearGradient>
+<linearGradient id="skin" x2=".3" y2="1"><stop stop-color="#ffb682"/><stop offset="1" stop-color="#ed7767"/></linearGradient>
+<pattern id="grain" width="44" height="37" patternUnits="userSpaceOnUse"><circle cx="7" cy="9" r="1" fill="#c9eee3" opacity=".18"/></pattern>
+</defs>
+<rect width="760" height="460" fill="url(#sea)"/><rect width="760" height="460" fill="url(#grain)"/>
+<g fill="none" stroke="#91d4cc" opacity=".35"><circle cx="80" cy="100" r="9"/><circle cx="90" cy="77" r="4"/><circle cx="670" cy="160" r="12"/><circle cx="680" cy="132" r="5"/></g>
+<ellipse cx="380" cy="396" rx="302" ry="20" fill="#082e37" opacity=".75"/>
+<g id="arms"></g>
+<path d="M295 203 C278 165 290 70 339 55 C411 29 469 76 470 146 Q477 220 434 235 Q371 260 315 232Z" fill="url(#skin)" stroke="#713f48" stroke-width="4"/>
+<g fill="#ffdbac"><ellipse cx="332" cy="86" rx="10" ry="5" transform="rotate(-28 332 86)"/><circle cx="351" cy="77" r="4"/></g>
+<g fill="#fff0d2"><ellipse cx="341" cy="152" rx="17" ry="21"/><ellipse cx="419" cy="152" rx="17" ry="21"/></g>
+<g fill="#283c44"><ellipse cx="344" cy="157" rx="8" ry="11"/><ellipse cx="416" cy="157" rx="8" ry="11"/></g>
+<g fill="white"><circle cx="346" cy="152" r="3"/><circle cx="418" cy="152" r="3"/></g>
+<path d="M365 183 Q380 198 395 182" fill="none" stroke="#743f48" stroke-width="4" stroke-linecap="round"/>
+<g id="drums"></g><g id="players"></g>
+</svg>
+<footer><span id="status">● 循环演奏中</span><div><button id="pause">暂停</button> <button id="resume" disabled>继续</button></div></footer>
+</main>
+<script>
+const ns="http://www.w3.org/2000/svg",by=id=>document.getElementById(id);
+function el(tag,a,p){let n=document.createElementNS(ns,tag);for(let k in a)n.setAttribute(k,a[k]);p.appendChild(n);return n}
+function arm(p,d,w){let layers=[["#713f48",w+5],["#f29076",w],["#ffbb94",w*.22]].map(([c,s])=>el("path",{d,fill:"none",stroke:c,"stroke-width":s,"stroke-linecap":"round"},p));return d=>layers.forEach(n=>n.setAttribute("d",d))}
+let beats=[];
+for(let side of [-1,1]){
+let mirror=p=>el("g",{transform:`translate(380 0) scale(${side} 1)`},p);
+let a=mirror(by("arms"));
+arm(a,"M60 190 C137 174 196 256 253 216 Q284 191 274 170",19);
+arm(a,"M66 204 C144 201 210 298 277 277 Q309 266 305 240",21);
+arm(a,"M60 219 C156 235 207 346 287 341 Q322 338 330 310",23);
+let d=mirror(by("drums"));
+el("path",{d:"M36 305 L47 376 C54 402 177 402 185 376 L196 305Z",fill:"#c57743",stroke:"#533f3c","stroke-width":4},d);
+el("path",{d:"M42 323 L65 378 L84 329 L108 388 L131 329 L154 382 L185 321",fill:"none",stroke:"#ffda91","stroke-width":5,"stroke-linejoin":"round"},d);
+el("ellipse",{cx:116,cy:305,rx:80,ry:23,fill:"#ffebbc",stroke:"#815037","stroke-width":6},d);
+let ring=el("ellipse",{cx:116,cy:305,fill:"none",stroke:"#db8151","stroke-width":2},d);
+let g=mirror(by("players")),move=arm(g,"M0 0",18);
+let stick=el("line",{stroke:"#644538","stroke-width":9,"stroke-linecap":"round"},g);
+let core=el("line",{stroke:"#ffd18b","stroke-width":5,"stroke-linecap":"round"},g);
+let tip=el("circle",{r:10,fill:"#ffdf9b",stroke:"#6a473c","stroke-width":3},g);
+beats.push(t=>{
+let u=(t+(side===1?.5:0))%1;
+// Impact, quick rebound, lift, then accelerating downstroke.
+let keys=[[0,0],[.14,42],[.38,32],[.7,92],[.79,96],[1,0]],i=1;while(u>keys[i][0])i++;
+let [x,h]=keys[i-1],[y,j]=keys[i],v=(u-x)/(y-x);v=i===5?v*v:v*v*(3-2*v);
+let lift=h+(j-h)*v,hy=295-lift,gy=259-lift*.33,gx=62+lift*.09,hx=gx+Math.sqrt(54*54+36*36-(hy-gy)**2);
+move(`M${36} 215 C31 239 42 ${gy+18} ${gx} ${gy}`);
+for(let n of [stick,core]){for(let [k,val] of Object.entries({x1:gx-5,y1:gy-(hy-gy)*5/(hx-gx),x2:hx,y2:hy}))n.setAttribute(k,val)}
+tip.setAttribute("cx",hx);tip.setAttribute("cy",hy);
+let r=Math.min(1,u/.28);ring.setAttribute("rx",4+64*r);ring.setAttribute("ry",2+16*r);ring.setAttribute("opacity",1-r);
+});
+}
+let elapsed=0,start=performance.now(),running=true,frame;
+function draw(ms){beats.forEach(f=>f((ms/1500)%1))}
+function loop(now){draw(elapsed+now-start);frame=requestAnimationFrame(loop)}
+function controls(){by("pause").disabled=!running;by("resume").disabled=running;by("status").textContent=running?"● 循环演奏中":"Ⅱ 演奏已暂停"}
+by("pause").onclick=()=>{elapsed+=performance.now()-start;running=false;cancelAnimationFrame(frame);draw(elapsed);controls()};
+by("resume").onclick=()=>{start=performance.now();running=true;controls();loop(start)};
+loop(start);
+</script></body></html>

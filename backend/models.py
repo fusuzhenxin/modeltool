@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -73,10 +73,21 @@ class Announcement(Timed):
     tone: Literal["info", "warning", "success"] = "info"
     background_color: str = Field(default="", pattern=r"^(#[0-9a-fA-F]{6})?$")
     text_color: str = Field(default="", pattern=r"^(#[0-9a-fA-F]{6})?$")
+    display_mode: Literal["banner", "popup"] = "banner"
+    icon: str = Field(default="", max_length=500)
+    display_date: date | None = None
+    button_text: str = Field(default="查看详情", min_length=1, max_length=30)
+
+    @field_validator("icon")
+    @classmethod
+    def icon_url(cls, value):
+        return web_url(value, image=True)
 
     @field_validator("link")
     @classmethod
     def link_url(cls, value):
+        if value.startswith("/") and not value.startswith("//") and "\\" not in value and not any(ord(c) < 32 for c in value):
+            return value
         return web_url(value)
 
 
@@ -188,7 +199,7 @@ class Ad(Timed):
     description: str = Field(default="", max_length=250)
     link: str = Field(min_length=8, max_length=500)
     image: str = Field(default="", max_length=500)
-    placement: Literal["hero", "banner", "footer", "masthead", "left", "right", "top_bottom", "full", "inline", "dock"] = "hero"
+    placement: Literal["intro_card", "intro_banner", "hero", "banner", "footer", "masthead", "left", "right", "top_bottom", "full", "inline", "dock"] = "hero"
     side: Literal["left", "right"] = "left"
     booking_status: Literal["draft", "reserved", "published", "paused", "cancelled"] = "published"
     advertiser: str = Field(default="", max_length=120)

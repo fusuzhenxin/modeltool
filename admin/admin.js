@@ -1,13 +1,84 @@
 "use strict";
 
 const Admin = (() => {
-  const state = { csrf: "", user: "", route: "dashboard", rows: [], stations: [], tests: [], search: "", filter: "", modelFilter: "", testFilter: "", page: 1, ticket: 0, setupToken: "", selected: new Set(), bulkResult: null, bulkBusy: false };
+  const state = { csrf: "", user: "", route: "dashboard", rows: [], stations: [], tests: [], search: "", filter: "", modelFilter: "", testFilter: "", page: 1, ticket: 0, setupToken: "", selected: new Set(), bulkResult: null, bulkBusy: false, historyMode: false, historyData: null, historySelected: new Map(), stationFilter: "", exclusionFilter: "", startDate: "", endDate: "", historyBusy: false };
+  const pageSizes = [20, 30, 50, 100, 200];
+  const pageSizeByRoute = { jobs: 20, proposals: 20 };
+  const listPageSize = () => pageSizeByRoute[state.route] || 12;
+  const pageRows = rows => inHistory() ? rows : rows.slice((state.page - 1) * listPageSize(), state.page * listPageSize());
+  function pageSizeSelect() {
+    if (!Object.hasOwn(pageSizeByRoute, state.route)) return "";
+    return `<label class="admin-page-size">每页 <select id="page-size" data-native aria-label="每页记录数">${pageSizes.map(size => `<option value="${size}" ${size === listPageSize() ? "selected" : ""}>${size} 条</option>`).join("")}</select></label>`;
+  }
+  let historyTimer;
+  let pollTimer;
+  const assets = new Map();
+  const lookups = new Map();
+  function loadAssets(page) {
+    const sources = document.getElementById("admin-assets").content.querySelectorAll(`[data-pages~="*"],[data-pages~="${page}"]`);
+    return Promise.all([...sources].map(source => {
+      const script = source.tagName === "SCRIPT";
+      const url = source.getAttribute(script ? "src" : "href");
+      if (!assets.has(url)) {
+        assets.set(url, new Promise((resolve, reject) => {
+          const el = document.createElement(script ? "script" : "link");
+          if (script) { el.async = false; el.src = url; }
+          else { el.rel = "stylesheet"; el.href = url; }
+          el.onload = resolve;
+          el.onerror = () => { el.remove(); assets.delete(url); reject(new Error("模块加载失败，请重新加载")); };
+          document.head.append(el);
+        }));
+      }
+      return assets.get(url);
+    }));
+  }
+  function lookup(key, force = false) {
+    const cached = lookups.get(key);
+    if (cached && (cached.pending || (!force && cached.until > Date.now()))) return cached.request;
+    const entry = { pending: true };
+    entry.request = api("admin/" + key).then(data => {
+      entry.pending = false;
+      entry.until = Date.now() + (key === "stations" ? 60000 : 300000);
+      return data;
+    }).catch(error => {
+      if (lookups.get(key) === entry) lookups.delete(key);
+      throw error;
+    });
+    lookups.set(key, entry);
+    return entry.request;
+  }
+  function pageData(page) {
+    let path = page;
+    if (inHistory()) path = "job-history?" + historyQuery();
+    else if (page === "members") path += "?" + AdminMembers.query();
+    else if (page === "lottery") path += "?" + AdminLottery.query();
+    else if (page === "applications") path = "station-applications?" + AdminApplications.query();
+    else if (page === "ads") path = "advertising/overview";
+    else if (page === "station-traffic") path += "?" + AdminStationTraffic.query();
+    else if (page === "ad-analytics") path = "advertising/analytics?" + AdminAdAnalytics.query();
+    else if (page === "test-usage") path += AdminTestUsage.query();
+    else if (page === "share-stats") path += AdminShareStats.query();
+    return api("admin/" + path);
+  }
+  const inHistory = () => state.route === "jobs" && state.historyMode;
+  function historyQuery() {
+    const query = new URLSearchParams({page: state.page, page_size: listPageSize()});
+    for (const [key, value] of Object.entries({station_id:state.stationFilter, model:state.modelFilter, kind:state.testFilter, status:state.filter, exclusion:state.exclusionFilter, q:state.search, start:state.startDate, end:state.endDate})) if (value) query.set(key, value);
+    return query.toString();
+  }
+  function selectedRows() {
+    return inHistory() ? [...new Map([...state.historySelected, ...state.rows.map(row => [row.id,row])]).values()].filter(row => state.selected.has(row.id)) : state.rows.filter(row => state.selected.has(row.id));
+  }
+  function historyFields() {
+    if (!inHistory()) return "";
+    return `<select id="station-filter" aria-label="筛选中转站"><option value="">全部中转站</option>${state.stations.map(site => `<option value="${esc(site.id)}" ${state.stationFilter === site.id ? "selected" : ""}>${esc(site.name)}</option>`).join("")}</select><select id="exclusion-filter" aria-label="统计排除状态"><option value="">全部统计状态</option><option value="included" ${state.exclusionFilter === "included" ? "selected" : ""}>未人工排除</option><option value="excluded" ${state.exclusionFilter === "excluded" ? "selected" : ""}>已人工排除</option></select><label class="history-date">开始日期<input id="history-start" type="date" aria-label="开始日期（北京时间）" value="${esc(state.startDate)}"></label><label class="history-date">结束日期<input id="history-end" type="date" aria-label="结束日期（北京时间）" value="${esc(state.endDate)}"></label>`;
+  }
   const app = document.getElementById("admin-app");
   const editor = document.getElementById("editor");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const titles = { dashboard: "运营总览", announcements: "公告管理", stations: "中转站管理", schedules: "定时检测", jobs: "任务记录", reports: "报告审核", proposals: "收录提案", applications: "收录申请", ads: "广告位管理", "ad-analytics": "广告流量分析", "station-traffic": "中转站流量统计", sponsors: "赞助商账号", mail: "邮件通知", settings: "系统设置" };
-  const subtitles = { dashboard: "看一眼运行情况，再开始今天的运营。", announcements: "维护全宽滚动公告，支持颜色、置顶、展示范围与生效时间。", stations: "维护站点资料与检测密钥；排序数字越小，前台展示越靠前，修改后点击保存。", schedules: "设置检测频率，按计划采集，审核后公开。", jobs: "查看任务进度、失败原因与检测用量；确认配置问题后可排除统计或恢复。", reports: "先核对逐项结果，再决定是否公开到中转日报。", proposals: "处理用户提名、测试需求、投票与评论，同步公开进度。", ads: "管理六类广告位及顶部＋底部、全包套餐，统一定价和排期。", "ad-analytics": "按广告、展示位置与所在页面查看曝光、点击和投放效果。", settings: "控制检测预算、全局暂停与管理员账户。" };
-  const paths = { dashboard: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z", announcements: "m4 10 12-5v14L4 14Zm0 0v4M7 15l2 6h3l-2-5M20 9v6", stations: "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01M11 7h6M11 17h6", schedules: "M12 8v5l3 2M4 5 2 7m18-2 2 2M7 2h10M12 2v3", jobs: "M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01", reports: "M6 3h9l4 4v14H6ZM14 3v5h5M9 12h7M9 16h5", ads: "M3 5h18v14H3ZM3 14l5-5 6 6 3-3 4 4M16 8h.01", settings: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6", arrow: "M5 12h14m-5-5 5 5-5 5", plus: "M12 5v14M5 12h14", out: "M14 3h7v7M21 3 10 14M10 4H4v16h16v-6", close: "m6 6 12 12M18 6 6 18", search: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0", refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7", play: "m8 4 12 8-12 8Z", shield: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6", menu: "M4 6h16M4 12h16M4 18h16", clock: "M12 7v6l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0" };
+  const titles = { dashboard: "运营总览", "test-usage": "测试统计", "share-stats": "分享数据", announcements: "公告管理", stations: "中转站管理", schedules: "定时检测", jobs: "任务记录", reports: "报告审核", proposals: "收录提案", applications: "收录申请", ads: "广告位管理", "ad-analytics": "广告流量分析", "station-traffic": "中转站流量统计", sponsors: "赞助商账号", members: "用户与积分", lottery: "抽奖活动", mail: "邮件通知", settings: "系统设置" };
+  const subtitles = { "share-stats": "查看分享活动与访问来源。", dashboard: "看一眼运行情况，再开始今天的运营。", announcements: "维护滚动横条与弹窗公告，支持实时预览、展示范围与定时生效。", stations: "维护站点资料与检测密钥；排序数字越小，前台展示越靠前，修改后点击保存。", schedules: "设置检测频率，按计划采集，审核后公开。", jobs: "查看任务进度、失败原因与检测用量；确认配置问题后可排除统计或恢复。", reports: "先核对逐项结果，再决定是否公开到中转日报。", proposals: "处理用户提名、测试需求、投票与评论，同步公开进度。", ads: "管理六类广告位及顶部＋底部、全包套餐，统一定价和排期。", "ad-analytics": "按广告、展示位置与所在页面查看曝光、点击和投放效果。", settings: "控制检测预算、全局暂停与管理员账户。" };
+  const paths = { "share-stats": "M9 10.5l6-3m-6 6 6 3M9 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z", dashboard: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z", announcements: "m4 10 12-5v14L4 14Zm0 0v4M7 15l2 6h3l-2-5M20 9v6", stations: "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01M11 7h6M11 17h6", schedules: "M12 8v5l3 2M4 5 2 7m18-2 2 2M7 2h10M12 2v3", jobs: "M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01", reports: "M6 3h9l4 4v14H6ZM14 3v5h5M9 12h7M9 16h5", ads: "M3 5h18v14H3ZM3 14l5-5 6 6 3-3 4 4M16 8h.01", settings: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6", arrow: "M5 12h14m-5-5 5 5-5 5", plus: "M12 5v14M5 12h14", out: "M14 3h7v7M21 3 10 14M10 4H4v16h16v-6", close: "m6 6 12 12M18 6 6 18", search: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0", refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7", play: "m8 4 12 8-12 8Z", shield: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6", menu: "M4 6h16M4 12h16M4 18h16", clock: "M12 7v6l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0" };
   const icon = (key) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key] || paths.reports}"/></svg>`;
   const fmt = (n) => new Intl.NumberFormat("zh-CN").format(n || 0);
   const date = (t) => t ? new Date(typeof t === "number" ? t * 1000 : t).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
@@ -35,13 +106,14 @@ const Admin = (() => {
       const fields = data.errors?.map((e) => `${e.field}：${e.message}`).join("；");
       throw new Error(fields || (typeof data.detail === "string" ? data.detail : "操作失败，请稍后重试"));
     }
+    if (method !== "GET" && /^admin\/(stations|bulk\/stations|station-applications)(\/|$)/.test(path)) lookups.delete("stations");
     return data;
   }
   const button = (action, label, primary = false, id = "") => `<button class="btn${primary ? " primary" : ""}" type="button" data-action="${action}"${id ? ` data-id="${esc(id)}"` : ""}>${icon(action === "run" ? "play" : action === "refresh" ? "refresh" : "plus")}${label}</button>`;
   function shell(body) {
     const nav = Object.keys(titles).map((key, i) => `${key === "settings" ? '<div class="nav-spacer"></div>' : ""}<a href="#${key}" class="${state.route === key ? "active" : ""}">${icon(key)}${titles[key]}</a>`).join("");
     app.innerHTML = `<div class="admin-layout"><aside class="sidebar"><a href="#dashboard" class="admin-brand"><img src="/assets/favicon-32.png" alt=""><span><strong>ModelTool</strong><small>OPERATIONS CONSOLE</small></span></a><div class="nav-caption">工作空间</div><nav class="side-nav" aria-label="后台导航">${nav}</nav><div class="sidebar-bottom"><a href="/" target="_blank" rel="noopener">查看网站 ${icon("out")}</a><p>运营后台 · 本地预览</p></div></aside><header class="topline"><button class="mobile-menu" data-action="menu" aria-label="打开导航">${icon("menu")}</button><span class="breadcrumb">工作空间 <span class="muted"> / </span> <b>${titles[state.route]}</b></span><div class="top-actions"><span>ModelTool 运营中心</span><a href="/" target="_blank" rel="noopener">打开前台 ${icon("out")}</a><span class="user-pill"><span class="avatar">${esc(state.user[0]?.toUpperCase())}</span>${esc(state.user)}</span><button class="text-btn" data-action="logout">退出</button></div></header><main class="main">${body}</main></div>`;
-    AdminSelect.enhance(app);
+    if (typeof AdminSelect !== "undefined") AdminSelect.enhance(app);
     syncBulkSelection();
     document.title = `${titles[state.route]} · ModelTool 后台`;
   }
@@ -53,7 +125,8 @@ const Admin = (() => {
   }
   function table(head, rows) { return `<div class="table-scroll"><table><thead><tr>${head.map((v) => `<th>${v}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`; }
   function jobRows(rows, compact = false) {
-    return rows.map((r) => r.grouped ? AdminExecutions.row(r, {esc,name,kindLabel,badge,date}, compact) : `<tr><td><span class="main-text">${esc(name(r.station_id))}</span><span class="sub">${esc(r.model)}</span></td>${compact ? "" : `<td>${esc(kindLabel(r.kind))}</td>`}<td>${AdminBulk.jobExclusion(r, esc) || badge(r.status)}${r.error ? `<span class="sub" title="${esc(r.error)}">${esc(r.error)}</span>` : ""}</td>${compact ? "" : `<td class="job-scores">${r.status === "done" && r.scores?.length ? r.scores.map((score) => `<span class="job-score"><small>${esc(score.label)}</small><strong>${esc(score.value)}</strong><small>/ 100</small></span>`).join("") : `<span class="muted">${r.status === "done" && r.report_id ? "未计分" : "—"}</span>`}</td>`}<td>${date(r.created)}</td><td class="actions">${r.report_id ? `<button class="text-btn" data-action="report" data-id="${r.report_id}">查看报告</button>` : ["queued", "running"].includes(r.status) ? `<button class="text-btn danger" data-action="cancel-job" data-id="${r.id}">${r.cancel ? "取消中…" : "取消"}</button>` : `<button class="text-btn" data-action="retry-job" data-id="${r.id}">重新检测</button>`}${!compact && ["failed", "cancelled", "interrupted"].includes(r.status) ? `<button class="text-btn" data-action="${r.exclusion?.active ? "restore-job" : "exclude-job"}" data-id="${r.id}">${r.exclusion?.active ? "恢复统计" : "排除统计"}</button>` : ""}</td></tr>`);
+    const sampleLabels = {upstream:"计入接口失败",completed:"计入完成样本",configuration:"配置问题，不计失败",billing:"额度问题，不计失败",local:"本地停止，不计失败",unknown:"原因未明，不计失败",pending:"等待完成"};
+    return rows.map((r) => r.grouped ? AdminExecutions.row(r, {esc,name,kindLabel,badge,date}, compact) : `<tr><td><span class="main-text">${esc(name(r.station_id))}</span><span class="sub">${esc(r.model)}</span>${inHistory() ? `<small class="sub">${esc(r.id)}</small>` : ""}</td>${compact ? "" : `<td>${esc(kindLabel(r.kind))}</td>`}<td>${AdminBulk.jobExclusion(r, esc) || badge(r.status)}${r.stat_outcome && sampleLabels[r.stat_outcome] ? `<span class="sub">${sampleLabels[r.stat_outcome]}</span>` : ""}${r.error ? `<span class="sub" title="${esc(r.error)}">${esc(r.error)}</span>` : ""}</td>${compact ? "" : `<td class="job-scores">${r.status === "done" && r.scores?.length ? r.scores.map((score) => `<span class="job-score"><small>${esc(score.label)}</small><strong>${esc(score.value)}</strong><small>/ 100</small></span>`).join("") : `<span class="muted">${r.status === "done" && r.report_id ? "未计分" : "—"}</span>`}</td>`}<td>${date(inHistory() ? r.started || r.created : r.created)}</td><td class="actions">${r.report_id ? `<button class="text-btn" data-action="report" data-id="${r.report_id}">查看报告</button>` : ["queued", "running"].includes(r.status) ? `<button class="text-btn danger" data-action="cancel-job" data-id="${r.id}">${r.cancel ? "取消中…" : "取消"}</button>` : `<button class="text-btn" data-action="retry-job" data-id="${r.id}">重新检测</button>`}${!compact && ["failed", "cancelled", "interrupted"].includes(r.status) ? `<button class="text-btn" data-action="${r.exclusion?.active ? "restore-job" : "exclude-job"}" data-id="${r.id}">${r.exclusion?.active ? "恢复统计" : "排除统计"}</button>` : ""}</td></tr>`);
   }
   function dashboard(d) {
     const counts = d.jobs;
@@ -94,32 +167,34 @@ const Admin = (() => {
   const rowTest = (row) => row.kind || (row.artwork?.mode ? "pelican" : "legacy");
   function testFilters() {
     if (!hasTestFilters()) return "";
-    const models = [...new Set([state.modelFilter, ...state.rows.flatMap((row) => row.models || [row.model])].filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const kinds = [...new Set([...state.tests.map((test) => test.id), ...state.rows.map(rowTest), state.testFilter].filter(Boolean))];
+    const models = [...new Set([state.modelFilter, ...(inHistory() ? state.historyData?.models || [] : []), ...state.rows.flatMap((row) => row.models || [row.model])].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const kinds = [...new Set([...state.tests.map((test) => test.id), ...(inHistory() ? state.historyData?.kinds || [] : []), ...state.rows.map(rowTest), state.testFilter].filter(Boolean))];
     const label = (kind) => kind === "legacy" ? "历史测试（未标注项目）" : kindLabel(kind);
     return `<select id="model-filter" aria-label="筛选模型"><option value="">全部模型</option>${models.map((model) => `<option value="${esc(model)}" ${state.modelFilter === model ? "selected" : ""}>${esc(model)}</option>`).join("")}</select><select id="test-filter" aria-label="筛选测试项"><option value="">全部测试项</option>${kinds.map((kind) => `<option value="${esc(kind)}" ${state.testFilter === kind ? "selected" : ""}>${esc(label(kind))}</option>`).join("")}</select>`;
   }
   function visibleRows() {
+    if (inHistory()) return state.rows;
     const text = state.search.toLowerCase();
     return state.rows.filter((r) => (!text || [r.name, r.title, r.content, r.domain, r.model, name(r.station_id), r.description, r.error, r.models?.join(" "), r.author].join(" ").toLowerCase().includes(text)) && (!state.filter || (state.filter === "enabled" ? r.enabled : state.filter === "disabled" ? !r.enabled : r.status === state.filter)) && (!hasTestFilters() || ((!state.modelFilter || (r.models || [r.model]).includes(state.modelFilter)) && (!state.testFilter || (r.kinds || [rowTest(r)]).includes(state.testFilter)))));
   }
   function listContent() {
+    if (inHistory() && state.historyBusy) return '<div class="empty-state" role="status">正在查询历史任务…</div>';
     const route = state.route;
     const rows = visibleRows();
-    const pages = Math.max(1, Math.ceil(rows.length / 12));
+    const pages = inHistory() ? state.historyData?.pages || 1 : Math.max(1, Math.ceil(rows.length / listPageSize()));
     state.page = Math.min(state.page, pages);
-    const shown = rows.slice((state.page - 1) * 12, state.page * 12);
+    const shown = pageRows(rows);
     const listTable = (head, rendered) => AdminBulk.table(head, rendered, shown, state.selected, esc, table);
     let html;
     if (!shown.length) html = empty(state.search || state.filter || (hasTestFilters() && (state.modelFilter || state.testFilter)) ? "没有符合条件的记录" : "这里还没有内容", { stations: "添加中转站资料和检测密钥，随后就可以安排检测。", schedules: "创建计划后，后台按所选方式执行；也可随时手动或批量立即执行。", reports: "检测完成后，报告按所选方式待审核或直接公开。", jobs: "发起一次手动检测，或者创建定时计划。", announcements: "添加一条公告，它会按设定时间出现在网站上。", ads: "添加广告素材，选择一个前台展示位置。" }[route]);
     else if (route === "stations") html = listTable(["中转站", "展示排序", "已登记模型", "展示 / 检测", "检测凭据", "每日上限", "操作"], shown.map((r) => `<tr><td>${identity(r)}</td><td><div class="station-order-control"><input type="number" min="-10000" max="10000" step="1" required value="${r.order ?? 0}" data-station-order="${r.id}" aria-label="${esc(r.name)}的展示排序"><button class="text-btn" data-action="station-order" data-id="${r.id}">保存</button></div></td><td>${r.models.slice(0, 2).map((m) => `<span class="sub">${esc(m)}</span>`).join("")}${r.models.length > 2 ? `<span class="sub">另 ${r.models.length - 2} 个模型</span>` : ""}</td><td>${chip(r.visible ? "公开" : "隐藏", r.visible ? "green" : "")} ${chip(r.enabled ? "可检测" : "已暂停", r.enabled ? "blue" : "")}</td><td>${chip(r.api_keys?.length ? `${r.api_keys.filter((key) => key.enabled).length} / ${r.api_keys.length} 个 Key 启用` : r.has_key ? "已加密保存" : "未配置密钥", r.has_key ? "green" : "orange")}</td><td>调用：${r.daily_calls === 0 ? "无上限" : fmt(r.daily_calls) + " 次"}<span class="sub">Token：${r.daily_tokens === 0 ? "无上限" : fmt(r.daily_tokens)}</span></td><td class="actions">${resourceActions(r)}<button class="text-btn" data-action="run" data-id="${r.id}">检测</button></td></tr>`));
     else if (route === "proposals") html = proposalTable(shown, listTable);
-    else if (route === "jobs") html = listTable(["中转站 / 模型", "检测内容", "任务状态", "结果 / 用量", "创建时间", "操作"], jobRows(shown));
+    else if (route === "jobs") html = listTable(["中转站 / 模型", "检测内容", "任务状态", "结果 / 用量", inHistory() ? "检测开始时间" : "创建时间", "操作"], jobRows(shown));
     else if (route === "reports") html = listTable(["中转站 / 模型", "检测结果", "能力分数", "审核状态", "检测时间", "操作"], shown.map((r) => `<tr><td><span class="main-text">${esc(name(r.station_id))}${r.demo ? '<span class="demo-label">演示</span>' : ""}</span><span class="sub">${esc(r.model)}</span></td><td>${r.test_name ? chip(r.test_name, "blue") + `<span class="sub">${r.score == null ? "各项结果见报告" : "接口功能 " + r.score + " 分"}</span>` : r.artwork?.mode ? chip("鹈鹕骑车", "purple") + `<span class="sub">${esc(r.artwork.mode_name)} · 结构分 ${r.artwork.score}</span>` : badge(r.level) + `<span class="sub">${r.score == null ? "未计分" : r.score + " / 100"}</span>`}</td><td><span class="sub">模型指纹：${esc(ReportQuality.identity(r).label)}</span>${r.ability?.score ?? "—"}<span class="sub">${r.test_name ? "本站原版评分" : r.ability?.baseline == null ? "没有参考基线" : "参考基线 " + r.ability.baseline}</span></td><td>${badge(r.status)}</td><td>${esc(r.time)}</td><td class="actions"><button class="text-btn" data-action="report" data-id="${r.id}">查看 / 审核</button>${r.status === "published" ? `<a href="/relays.html?id=${r.id}" target="_blank" rel="noopener">前台报告 ↗</a>` : ""}</td></tr>`));
     else if (route === "schedules") html = listTable(["计划名称", "中转站 / 模型", "执行方式", "下次运行", "状态", "操作"], shown.map((r) => `<tr><td><span class="main-text">${esc(r.name)}</span><span class="sub">${(r.kinds || [r.kind]).map(kind => esc(kindLabel(kind))).join(" · ")} · 版本 ${r.version || 1}</span></td><td>${esc(name(r.station_id))}<span class="sub">${(r.models || [r.model]).map(esc).join("、")} · ${(r.models || [r.model]).length} 个模型 / ${(r.models || [r.model]).length * (r.kinds || [r.kind]).length} 个测试组合</span></td><td>${esc(AdminSchedules.timingLabel(r))}<span class="sub">${esc(AdminSchedules.publicationLabel(r))}</span></td><td>${r.enabled ? date(r.next_run) : "—"}${r.last_error ? `<span class="sub" title="${esc(r.last_error)}">${esc(r.last_error)}</span>` : ""}</td><td>${chip(r.enabled ? "已启用" : r.completed_at ? "已触发" : "已暂停", r.enabled ? "green" : "")}</td><td class="actions"><button class="text-btn" data-action="schedule-run" data-id="${r.id}">立即执行</button>${resourceActions(r)}</td></tr>`));
-    else if (route === "announcements") html = listTable(["公告内容", "展示范围", "生效时间", "状态", "操作"], shown.map((r) => `<tr><td><span class="main-text">${esc(r.title)}</span>${r.pinned ? ' <span class="chip blue">置顶</span>' : ""}<span class="sub">${esc(r.content)}</span></td><td>${r.placement === "all" ? "全站" : "仅首页"}</td><td>${r.starts_at ? date(r.starts_at) : "立即"}<span class="sub">${r.ends_at ? "截止 " + date(r.ends_at) : "长期有效"}</span></td><td>${timedStatus(r)}</td><td class="actions">${resourceActions(r)}</td></tr>`));
+    else if (route === "announcements") html = listTable(["公告内容", "展示范围", "生效时间", "状态", "操作"], shown.map((r) => `<tr><td><span class="main-text">${esc(r.title)}</span>${r.pinned ? ' <span class="chip blue">置顶</span>' : ""}<span class="sub">${esc(r.content)}</span></td><td><span class="chip ${r.display_mode === "popup" ? "green" : ""}">${r.display_mode === "popup" ? "弹窗公告" : "滚动横条"}</span><span class="sub">${r.placement === "all" ? "全站" : "仅首页"}</span></td><td>${r.starts_at ? date(r.starts_at) : "立即"}<span class="sub">${r.ends_at ? "截止 " + date(r.ends_at) : "长期有效"}</span></td><td>${timedStatus(r)}</td><td class="actions">${resourceActions(r)}</td></tr>`));
     else html = listTable(["广告素材", "位置 / 排序", "投放时间", "状态", "操作"], shown.map((r) => `<tr><td><span class="identity">${r.image ? `<img class="station-logo" src="${esc(r.image)}" alt="">` : `<span class="station-logo">${icon("ads")}</span>`}<span><span class="main-text">${esc(r.name)}</span><span class="sub">${esc(r.title)}</span><span class="sub ad-list-description">${esc(r.description || "未填写描述")}</span></span></span></td><td>${{ hero: "赞助商卡片", banner: "首屏横幅", footer: "页尾赞助商", masthead: "顶部通栏", left: "左下角推荐", right: "左下角推荐（原右侧）", inline: "内容推荐（已停用）", dock: "左下角推荐（原浮条）" }[r.placement]}<span class="sub">排序 ${r.order}</span></td><td>${r.starts_at ? date(r.starts_at) : "立即"}<span class="sub">${r.ends_at ? "截止 " + date(r.ends_at) : "长期有效"}</span></td><td>${timedStatus(r)}</td><td class="actions">${resourceActions(r)}</td></tr>`));
-    return AdminBulk.result(state.bulkResult, esc) + AdminBulk.toolbar(route, state.selected, rows.length) + html + `<div class="table-footer"><span>共 ${rows.length} 条记录${route === "jobs" ? " · 展示最近 300 条" : ""}</span><div class="pager"><button data-action="prev" ${state.page === 1 ? "disabled" : ""}>←</button><span>${state.page} / ${pages}</span><button data-action="next" ${state.page === pages ? "disabled" : ""}>→</button></div></div>`;
+    return AdminBulk.result(state.bulkResult, esc) + AdminBulk.toolbar(route, state.selected, rows.length, inHistory()) + html + `<div class="table-footer"><span>共 ${inHistory() ? state.historyData?.total || 0 : rows.length} 条记录${inHistory() ? " · 全部历史，按独立测试统计" : route === "jobs" ? " · 展示最近 300 条" : ""}</span><div class="pager">${pageSizeSelect()}<button data-action="prev" ${state.page === 1 ? "disabled" : ""}>←</button><span>${state.page} / ${pages}</span><button data-action="next" ${state.page === pages ? "disabled" : ""}>→</button></div></div>`;
   }
   function renderList() {
     document.getElementById("list-content").innerHTML = listContent();
@@ -149,7 +224,7 @@ const Admin = (() => {
       openDialog("批量手动检测", runFields({ station_ids: [...state.selected] }, false, true), "batch-run-form", "加入检测队列");
       return;
     }
-    const rows = state.rows.filter((row) => ids.has(row.id));
+    const rows = (inHistory() ? [...new Map([...state.historySelected, ...state.rows.map(row => [row.id,row])]).values()] : state.rows).filter((row) => ids.has(row.id));
     let body = `<div class="bulk-preview"><strong>将对所选 ${rows.length} 条记录执行「${option[1]}」</strong><p>${esc(AdminBulk.explanation(state.route, operation))}</p><small>不满足条件或状态已变化的记录会跳过，并在完成后列出原因。</small><ul>${rows.map((row) => `<li>${esc(row.name || row.title || name(row.station_id))}${row.model ? ` · ${esc(row.model)}` : ""}${row.status ? ` · ${esc(proposalStatuses[row.status] || statuses[row.status]?.[0] || row.status)}` : ""}</li>`).join("")}</ul></div>${rows.map((row) => `<input type="hidden" name="ids" value="${esc(row.id)}">`).join("")}${state.route === "reports" ? area("note", "统一审核备注（选填）", "", "留空保留每份报告原有的审核备注。", 'maxlength="1500"') : ""}`;
     if (state.route === "jobs" && operation === "exclude") body += AdminBulk.exclusionFields();
     if (state.route === "schedules" && operation === "edit") body += AdminBulk.scheduleFields(rows, state.stations, esc);
@@ -163,10 +238,13 @@ const Admin = (() => {
   }
   function listPage() {
     const route = state.route;
-    const action = route === "jobs" ? button("run", "手动检测", true) : ["reports", "proposals"].includes(route) ? "" : button("create", { stations: "添加中转站", announcements: "添加公告", schedules: "创建计划", ads: "添加广告" }[route], true);
-    const filters = route === "proposals" ? Object.keys(proposalStatuses) : route === "jobs" ? ["queued", "running", "done", "partial", "failed", "cancelled", "interrupted"] : route === "reports" ? ["draft", "published", "rejected"] : ["enabled", "disabled"];
+    const action = route === "jobs" ? button(inHistory() ? "job-recent" : "job-history", inHistory() ? "返回最近执行" : "统计明细（全部历史）") + button("run", "手动检测", true) : ["reports", "proposals"].includes(route) ? "" : button("create", { stations: "添加中转站", announcements: "添加公告", schedules: "创建计划", ads: "添加广告" }[route], true);
+    const filters = route === "proposals" ? Object.keys(proposalStatuses) : route === "jobs" ? ["queued", "running", "done", ...(inHistory() ? [] : ["partial"]), "failed", "cancelled", "interrupted"] : route === "reports" ? ["draft", "published", "rejected"] : ["enabled", "disabled"];
     const notice = route === "proposals" ? "用户无需注册即可提交、支持与评论。提案不会自动触发检测；可设置公开进度、关联已发布报告，隐藏不合适的提案或评论。" : route === "reports" ? "检测原始结果不能在审核时改分。公开报告进入日报与站点档案；撤回后立即从前台移除。" : route === "schedules" ? "支持按间隔重复、指定时间执行一次、每天北京时间定时执行。也可勾选计划批量立即执行；不同项目依次排队，相同检测不重复创建。" : route === "jobs" ? "取消运行中的任务会在当前请求结束后生效。任务进程中断后不会自动重新扣费，可检查原因后手动重试。" : route === "ads" ? "上传中转站图片并填写介绍，选择展示位置与生效时间。每个位置按排序展示；左右全站位各展示一条，顶部与页尾各最多五条，超出容量的素材暂不显示，可随时编辑或停用。" : "";
-    return heading(action + button("refresh", "刷新")) + (notice ? `<div class="notice">${notice}</div>` : "") + `<div class="toolbar${hasTestFilters() ? " test-filter-toolbar" : ""}"><label class="search">${icon("search")}<input id="search" type="search" aria-label="搜索记录" placeholder="搜索名称、域名或模型…" value="${esc(state.search)}"></label><select id="filter" aria-label="筛选状态"><option value="">全部状态</option>${filters.map((v) => `<option value="${v}" ${state.filter === v ? "selected" : ""}>${({ enabled: "已启用", disabled: "已停用" }[v]) || proposalStatuses[v] || statuses[v][0]}</option>`).join("")}</select>${testFilters()}<span class="muted" style="font-size:11px">${route === "jobs" ? "每 8 秒自动更新" : ""}</span></div><section class="card" id="list-content">${listContent()}</section>`;
+    const historyNotice = inHistory() ? '<div class="notice"><strong>全部历史统计明细</strong>：每个模型、每项测试单独列出，包含组合执行内的项目。日期按北京时间筛选实际检测开始时间，留空查询全部历史。先选择中转站、模型和“未人工排除”，再核查失败记录并排除；排除后错误标签和失败次数同步移除，可随时恢复。</div>' : "";
+    const failedOnly = inHistory() && state.filter === "failed";
+    const quickFilter = route === "jobs" ? `<button type="button" class="btn job-failed-filter" data-action="job-failed" aria-pressed="${failedOnly}">只看失败</button>` : "";
+    return heading(action + button("refresh", "刷新")) + (historyNotice || (notice ? `<div class="notice">${notice}</div>` : "")) + `<div class="toolbar${hasTestFilters() ? " test-filter-toolbar" : ""}"><label class="search">${icon("search")}<input id="search" type="search" aria-label="搜索记录" placeholder="搜索名称、域名或模型…" value="${esc(state.search)}"></label><select id="filter" aria-label="筛选状态"><option value="">全部状态</option>${filters.map((v) => `<option value="${v}" ${state.filter === v ? "selected" : ""}>${({ enabled: "已启用", disabled: "已停用" }[v]) || proposalStatuses[v] || statuses[v][0]}</option>`).join("")}</select>${testFilters()}${historyFields()}${quickFilter}<span class="muted" style="font-size:11px">${route === "jobs" ? "每 8 秒自动更新" : ""}</span></div><section class="card" id="list-content">${listContent()}</section>`;
   }
   const input = (key, label, value = "", type = "text", hint = "", attrs = "") => `<label class="field" for="f-${key}"><span>${label}</span><input id="f-${key}" name="${key}" aria-label="${esc(label)}" type="${type}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ""}</label>`;
   const area = (key, label, value = "", hint = "", attrs = "") => `<label class="field" for="f-${key}"><span>${label}</span><textarea id="f-${key}" name="${key}" aria-label="${esc(label)}" ${attrs}>${esc(value)}</textarea>${hint ? `<small>${hint}</small>` : ""}</label>`;
@@ -250,12 +328,14 @@ const Admin = (() => {
   }
   function openDialog(title, body, form = "edit-form", submit = "保存", extra = "") {
     AdminSelect.close();
+    editor.classList.remove("member-prize-dialog", "lottery-admin-dialog");
     editor.innerHTML = `<form id="${form}" ${extra}><div class="dialog-head"><h2 id="editor-title">${title}</h2><button type="button" class="close-btn" data-action="close" aria-label="关闭">${icon("close")}</button></div><div class="dialog-body">${body}<div class="error-box" id="form-error" role="alert"></div></div><div class="dialog-foot"><button type="button" class="btn" data-action="close">取消</button><button type="submit" class="btn primary">${submit}</button></div></form>`;
     editor.classList.toggle("execution-editor-dialog", !!editor.querySelector(".execution-tests, .execution-detail"));
-    AdminKeys.enhance(editor);
+    if (typeof AdminKeys !== "undefined") AdminKeys.enhance(editor);
     AdminSelect.enhance(editor);
-    AdminModels.enhance(editor, api);
-    AdminAds.enhance(editor);
+    if (typeof AdminModels !== "undefined") AdminModels.enhance(editor, api);
+    if (typeof AdminAds !== "undefined") AdminAds.enhance(editor);
+    if (typeof AdminAnnouncements !== "undefined") AdminAnnouncements.enhance(editor);
     if (!editor.open) editor.showModal();
     if (editor.querySelector("[name=kinds]")) updateRunOptions();
   }
@@ -264,7 +344,7 @@ const Admin = (() => {
     if (route === "proposals") return editProposal(r.id);
     let body;
     if (route === "stations") body = stationFields(r);
-    if (route === "announcements") body = input("title", "公告标题", r.title, "text", "", 'required maxlength="100"') + area("content", "公告正文", r.content, "使用纯文本展示，避免富文本带来的排版与安全问题。", 'required maxlength="1500"') + input("link", "跳转链接（可选）", r.link, "url") + `<div class="field-row">${select("placement", "展示范围", [["all", "全站"], ["home", "仅首页"]], r.placement || "all")}${select("tone", "公告样式", [["info", "普通通知"], ["warning", "注意提醒"], ["success", "更新消息"]], r.tone || "info")}</div>` + `<div class="field-row">${input("background_color", "公告背景颜色", r.background_color || ({info: "#eef2ff", warning: "#fff7e6", success: "#eafaf2"}[r.tone] || "#eef2ff"), "color", "铺满整个公告横条")}${input("text_color", "公告文字颜色", r.text_color || ({info: "#4338ca", warning: "#92400e", success: "#166534"}[r.tone] || "#4338ca"), "color", "标题、正文与链接统一使用此颜色")}</div>` + check("pinned", "置顶公告", r.pinned) + timedFields(r);
+    if (route === "announcements") body = AdminAnnouncements.fields(r, input, area, select, check, timedFields, imageField);
     if (route === "ads") body = AdminAds.fields(r, input, area, select) + timedFields(r);
     if (route === "schedules") {
       if (!state.stations.length) return toast("请先添加中转站", true);
@@ -273,6 +353,9 @@ const Admin = (() => {
     openDialog((r.id ? "编辑" : "添加") + { stations: "中转站", announcements: "公告", ads: "广告", schedules: "定时检测计划" }[route], body, "edit-form", "保存", `data-kind="${route}" data-id="${r.id || ""}" data-has-key="${r.has_key ? "true" : ""}"`);
   }
   async function report(id) {
+    const page = state.route;
+    await loadAssets("report-detail");
+    if (!state.user || page !== state.route) return;
     const r = await api("admin/reports/" + id);
     const result = r.result;
     const artwork = result.artwork;
@@ -293,34 +376,71 @@ const Admin = (() => {
   async function loadPage(quiet = false) {
     if (!state.user) return;
     const ticket = ++state.ticket;
+    const page = state.route;
+    clearTimeout(pollTimer);
     try {
-      const [stations, data, tests] = await Promise.all([api("admin/stations"), api("admin/" + (state.route === "applications" ? "station-applications?" + AdminApplications.query() : state.route === "ads" ? "advertising/overview" : state.route === "station-traffic" ? "station-traffic?" + AdminStationTraffic.query() : state.route === "ad-analytics" ? "advertising/analytics?" + AdminAdAnalytics.query() : state.route === "dashboard" ? "dashboard" : state.route)), api("admin/test-options")]);
+      const modules = loadAssets(page);
+      const needsStations = ["dashboard", "jobs", "reports", "schedules", "proposals", "stations"].includes(page);
+      const needsTests = ["dashboard", "jobs", "reports", "schedules"].includes(page);
+      const stationsReady = needsStations ? lookup("stations", page === "stations") : null;
+      const moduleQuery = ["test-usage", "share-stats", "members", "lottery", "applications", "station-traffic", "ad-analytics"].includes(page);
+      const dataReady = moduleQuery ? modules.then(() => ticket === state.ticket && state.user ? pageData(page) : null)
+        : page === "stations" ? stationsReady : pageData(page);
+      const [data, stations, tests] = await Promise.all([dataReady, stationsReady, needsTests ? lookup("test-options") : null, modules]);
       if (ticket !== state.ticket || !state.user) return;
-      state.stations = stations; state.tests = tests;
+      if (stations) state.stations = stations;
+      if (tests) state.tests = tests;
+      if (page === "share-stats") {
+        shell(AdminShareStats.render(data, esc, button("refresh", "刷新")));
+        AdminShareStats.mount(app, loadPage, data);
+        return;
+      }
+      if (page === "test-usage") {
+        shell(AdminTestUsage.render(data, esc));
+        AdminTestUsage.mount(app, loadPage);
+        return;
+      }
       if (state.route === "dashboard") shell(dashboard(data));
       else if (state.route === "settings") shell(settingsPage(data));
       else if (state.route === "mail") { shell(AdminMail.render(data)); AdminMail.mount(app, { api, input, select, toast, refresh: loadPage }); }
       else if (state.route === "applications") { shell(AdminApplications.render(data)); AdminApplications.mount(app, { api, openDialog, input, area, select, toast, refresh: loadPage }); }
+      else if (state.route === "members") { shell(AdminMembers.render(data)); AdminMembers.mount(app, { api, openDialog, input, area, select, imageField, toast, refresh: loadPage }); }
+      else if (state.route === "lottery") { shell(AdminLottery.render(data)); AdminLottery.mount(app, { api, openDialog, input, area, select, toast, refresh: loadPage }); }
       else if (state.route === "sponsors") { shell(AdminSponsors.render(data)); AdminSponsors.mount(app, { api, openDialog, input, toast, refresh: loadPage }); }
       else if (state.route === "station-traffic") { shell(AdminStationTraffic.render(data)); AdminStationTraffic.mount(app, { refresh: loadPage }); }
       else if (state.route === "ad-analytics") { shell(AdminAdAnalytics.render(data)); AdminAdAnalytics.mount(app, api); }
       else if (state.route === "ads") { state.rows = data.records; shell(heading() + AdminAdOps.render(data)); AdminAdOps.mount(app, { api, openDialog, input, area, select, localValue, toast, refresh: loadPage }); }
+      else if (inHistory()) {
+        state.historySelected = new Map(selectedRows().map(row => [row.id,row]));
+        state.rows = data.items; state.historyData = data; state.page = data.page; state.historyBusy = false;
+        if (quiet) renderList(); else shell(listPage());
+      }
       else { state.rows = data; AdminBulk.prune(state.selected, data); shell(listPage()); }
     } catch (e) {
-      if (!state.user) return;
-      if (quiet) toast(e.message, true);
+      if (ticket !== state.ticket || !state.user) return;
+      state.historyBusy = false;
+      if (quiet) { if (inHistory()) renderList(); toast(e.message, true); }
       else shell(heading() + `<div class="card content-error">${esc(e.message)}<br><br>${button("refresh", "重新加载")}</div>`);
+    } finally {
+      if (ticket === state.ticket) schedulePoll();
     }
   }
   function route() {
     if (!state.user) return;
     const next = location.hash.slice(1);
     state.route = titles[next] ? next : "dashboard";
+    clearTimeout(historyTimer);
     state.search = ""; state.filter = ""; state.modelFilter = ""; state.testFilter = ""; state.page = 1; state.selected.clear(); state.bulkResult = null;
+    state.historyMode = false; state.historyData = null; state.historySelected.clear(); state.stationFilter = ""; state.exclusionFilter = ""; state.startDate = ""; state.endDate = "";
     editor.close();
+    shell(`<div class="card card-body" role="status">正在加载${esc(titles[state.route])}…</div>`);
     loadPage();
   }
   function renderAuth(setup) {
+    clearTimeout(pollTimer);
+    ++state.ticket;
+    lookups.clear();
+    state.rows = []; state.stations = []; state.tests = [];
     app.innerHTML = `<div class="auth-page"><section class="auth-art"><a class="admin-brand" href="/"><img src="/assets/favicon-32.png" alt=""><span><strong>ModelTool</strong><small>OPERATIONS CONSOLE</small></span></a><h1>每一份公开结果，<br>都有据可查。</h1><p>管理中转站、安排检测、审核报告。<br>让网站运营有条不紊。</p><footer>MODELTOOL · 运营工作空间</footer></section><div class="auth-form-wrap"><form class="auth-form" id="auth-form" data-setup="${setup}"><div class="eyebrow">${setup ? "FIRST TIME SETUP" : "WELCOME BACK"}</div><h2>${setup ? "初始化运营后台" : "登录运营后台"}</h2><p>${setup ? "创建自己的管理员账户。初始化仅需完成一次，请妥善保管密码。" : "使用管理员账户继续，登录有效期为 8 小时。"}</p>${setup ? state.setupToken ? `<input type="hidden" name="token" value="${esc(state.setupToken)}">` : input("token", "初始化口令", "", "password", "", 'required autocomplete="off"') : ""}${input("username", "管理员用户名", "", "text", setup ? "3–64 个英文字母、数字、下划线或点" : "", 'required autocomplete="username" pattern="[a-zA-Z0-9_.-]{3,64}"')}${input("password", "密码", "", "password", setup ? "至少 12 个字符，请妥善保管。" : "", `required minlength="12" maxlength="128" autocomplete="${setup ? "new-password" : "current-password"}"`)}<div class="error-box" role="alert"></div><button class="btn primary" type="submit">${setup ? "创建管理员并进入" : "登录"} ${icon("arrow")}</button><a class="backlink" href="/">← 返回网站首页</a></form></div></div>`;
     document.title = (setup ? "初始化后台" : "管理员登录") + " · ModelTool";
   }
@@ -332,7 +452,7 @@ const Admin = (() => {
     const time = (k) => value(k) ? new Date(value(k)).toISOString() : null;
     const timed = () => ({ enabled: bool("enabled"), starts_at: time("starts_at"), ends_at: time("ends_at"), order: number("order") });
     if (kind === "proposals") return { status: value("status"), visible: bool("visible"), pinned: bool("pinned"), admin_note: value("admin_note"), report_id: value("report_id"), reply: value("reply") };
-    if (kind === "announcements") return { ...timed(), title: value("title"), content: value("content"), link: value("link"), placement: value("placement"), tone: value("tone"), background_color: value("background_color"), text_color: value("text_color"), pinned: bool("pinned") };
+    if (kind === "announcements") return { ...timed(), title: value("title"), content: value("content"), link: value("link"), placement: value("placement"), tone: value("tone"), background_color: value("background_color"), text_color: value("text_color"), display_mode: value("display_mode"), icon: value("icon"), display_date: value("display_date") || null, button_text: value("button_text") || "查看详情", pinned: bool("pinned") };
     if (kind === "ads") return { ...timed(), name: value("name"), title: value("title"), description: value("description"), link: value("link"), image: value("image"), placement: value("placement"), side: value("side") || "left" };
     if (kind === "stations") {
       const baselines = {};
@@ -426,6 +546,23 @@ const Admin = (() => {
       if (action === "close") { AdminSelect.close(); editor.close(); }
       else if (action === "menu") app.querySelector(".sidebar").classList.toggle("open");
       else if (action === "refresh") await loadPage();
+      else if (action === "job-failed") {
+        clearTimeout(historyTimer);
+        const wasActive = inHistory() && state.filter === "failed";
+        state.historyMode = true;
+        state.filter = wasActive ? "" : "failed";
+        state.page = 1;
+        state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
+        await loadPage();
+      }
+      else if (action === "job-history" || action === "job-recent") {
+        clearTimeout(historyTimer);
+        state.historyMode = action === "job-history";
+        state.page = 1; state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
+        state.search = ""; state.filter = ""; state.modelFilter = ""; state.testFilter = "";
+        state.stationFilter = ""; state.exclusionFilter = ""; state.startDate = ""; state.endDate = "";
+        await loadPage();
+      }
       else if (action === "create") edit();
       else if (action === "edit") await edit(state.rows.find((r) => r.id === id));
       else if (action === "report") await report(id);
@@ -448,8 +585,8 @@ const Admin = (() => {
       else if (action === "schedule-run") openBulk("run", new Set([id]));
       else if (action === "bulk-clear") { state.selected.clear(); syncBulkSelection(); }
       else if (action === "bulk-filter") {
-        state.selected.clear();
-        AdminBulk.choose(state.selected, visibleRows().slice(0, 100).map((row) => row.id), true);
+        if (!inHistory()) state.selected.clear();
+        AdminBulk.choose(state.selected, visibleRows().slice(0, AdminBulk.limit(state.route)).map((row) => row.id), true, state.route);
         syncBulkSelection();
       }
       else if (action === "station-order") {
@@ -482,6 +619,12 @@ const Admin = (() => {
         AdminSelect.enhance(editor);
       }
       else if (action === "run") {
+        if (state.route === "stations") {
+          const ticket = state.ticket;
+          const tests = await lookup("test-options");
+          if (!state.user || ticket !== state.ticket) return;
+          state.tests = tests;
+        }
         if (!state.stations.length) return toast("请先添加中转站", true);
         openDialog("发起手动检测", runFields({ station_id: id }, false, true), "batch-run-form", "加入检测队列");
       } else if (action === "delete") {
@@ -497,23 +640,44 @@ const Admin = (() => {
       } else if (action === "logout") {
         await api("auth/logout", "POST", {}); state.user = ""; state.csrf = ""; renderAuth(false);
       } else if (action === "prev" || action === "next") {
-        state.page += action === "next" ? 1 : -1; renderList();
+        state.page += action === "next" ? 1 : -1;
+        if (inHistory()) await loadPage(true); else renderList();
       }
     } catch (e) { toast(e.message, true); }
     finally { el.disabled = false; syncBulkSelection(); }
   }
-  editor.addEventListener("close", () => { AdminSelect.close(); AdminApplications.clearCredentials(editor); });
+  editor.addEventListener("close", () => {
+    if (typeof AdminSelect !== "undefined") AdminSelect.close();
+    if (typeof AdminApplications !== "undefined") AdminApplications.clearCredentials(editor);
+  });
   document.addEventListener("submit", submit);
   document.addEventListener("click", action);
   document.addEventListener("input", (event) => {
-    if (event.target.id === "search") { state.search = event.target.value; state.page = 1; state.selected.clear(); state.bulkResult = null; renderList(); }
+    if (event.target.id === "search") {
+      state.search = event.target.value; state.page = 1; state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
+      if (inHistory()) {
+        ++state.ticket; state.historyBusy = true; state.rows = [];
+        clearTimeout(historyTimer); historyTimer = setTimeout(() => loadPage(true), 300);
+      }
+      renderList();
+    }
   });
   document.addEventListener("change", async (event) => {
     const el = event.target;
+    if (el.id === "page-size") {
+      const size = Number(el.value);
+      if (!pageSizes.includes(size) || !Object.hasOwn(pageSizeByRoute, state.route)) return;
+      pageSizeByRoute[state.route] = size;
+      state.page = 1;
+      if (inHistory()) { clearTimeout(historyTimer); await loadPage(); }
+      else renderList();
+      return;
+    }
     if (el.hasAttribute("data-bulk-id") || el.hasAttribute("data-bulk-page")) {
       try {
-        const ids = el.hasAttribute("data-bulk-page") ? visibleRows().slice((state.page - 1) * 12, state.page * 12).map((row) => row.id) : [el.dataset.bulkId];
-        AdminBulk.choose(state.selected, ids, el.checked);
+        const rows = pageRows(visibleRows());
+        const ids = el.hasAttribute("data-bulk-page") ? rows.map((row) => row.id) : [el.dataset.bulkId];
+        AdminBulk.choose(state.selected, ids, el.checked, state.route);
       } catch (error) { toast(error.message, true); }
       syncBulkSelection();
     }
@@ -522,12 +686,20 @@ const Admin = (() => {
     if (el.name === "schedule_mode") AdminSchedules.updateTiming(el.form);
     if (el.name === "change_mode") AdminBulk.updateTiming(el.form);
     if (el.name === "tone" && editor.querySelector('[name="background_color"]')) {
-      const colors = { info: ["#eef2ff", "#4338ca"], warning: ["#fff7e6", "#92400e"], success: ["#eafaf2", "#166534"] }[el.value];
+      const colors = el.form.elements.namedItem("display_mode")?.value === "popup" ? { info: ["#4764f5", "#ffffff"], warning: ["#b45309", "#ffffff"], success: ["#65a30d", "#ffffff"] }[el.value] : { info: ["#eef2ff", "#4338ca"], warning: ["#fff7e6", "#92400e"], success: ["#eafaf2", "#166534"] }[el.value];
       editor.querySelector('[name="background_color"]').value = colors[0];
       editor.querySelector('[name="text_color"]').value = colors[1];
     }
-    const filterKey = { filter: "filter", "model-filter": "modelFilter", "test-filter": "testFilter" }[el.id];
-    if (filterKey) { state[filterKey] = el.value; state.page = 1; state.selected.clear(); state.bulkResult = null; renderList(); }
+    const filterKey = { filter: "filter", "model-filter": "modelFilter", "test-filter": "testFilter", "station-filter": "stationFilter", "exclusion-filter": "exclusionFilter", "history-start": "startDate", "history-end": "endDate" }[el.id];
+    if (filterKey) {
+      const previous = state[filterKey];
+      state[filterKey] = el.value;
+      if (inHistory() && state.startDate && state.endDate && state.startDate > state.endDate) {
+        state[filterKey] = previous; el.value = previous; toast("开始日期不能晚于结束日期", true); return;
+      }
+      state.page = 1; state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
+      if (inHistory()) { clearTimeout(historyTimer); await loadPage(); } else renderList();
+    }
     if (el.name === "station_id") {
       const select = editor.querySelector('[name="model"]');
       select.innerHTML = (station(el.value)?.models || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
@@ -548,16 +720,23 @@ const Admin = (() => {
       try {
         const result = await api("admin/media", "POST", file, true);
         form.elements.namedItem(el.dataset.upload).value = result.url;
+        form.elements.namedItem(el.dataset.upload).dispatchEvent(new Event("input",{bubbles:true}));
+        if (typeof AdminAnnouncements !== "undefined") AdminAnnouncements.update(form);
         status.textContent = "已上传，保存后生效";
-        AdminAds.update(form);
+        if (typeof AdminAds !== "undefined") AdminAds.update(form);
       } catch (e) { status.textContent = e.message; }
       finally { el.disabled = false; el.value = ""; submitButton.disabled = false; }
     }
   });
   window.addEventListener("hashchange", route);
-  setInterval(() => {
-    if (state.user && ["jobs", "dashboard"].includes(state.route) && !editor.open && !state.selected.size && !state.bulkBusy && !document.hidden && !["INPUT", "SELECT"].includes(document.activeElement.tagName)) loadPage(true);
-  }, 8000);
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    if (!state.user || !["jobs", "dashboard"].includes(state.route)) return;
+    pollTimer = setTimeout(() => {
+      if (editor.open || state.selected.size || state.bulkBusy || document.hidden || ["INPUT", "SELECT"].includes(document.activeElement.tagName)) schedulePoll();
+      else loadPage(true);
+    }, 8000);
+  }
   async function start() {
     if (location.hash.startsWith("#setup=")) {
       state.setupToken = location.hash.slice(7); history.replaceState(null, "", location.pathname);

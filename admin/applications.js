@@ -34,7 +34,7 @@ const AdminApplications = {
     const c=this.context,E=this.esc;
     const row=await c.api('admin/station-applications/'+id);
     const approved=row.status==='approved';
-    const body=`<div class="application-detail"><h3>${E(row.name)}</h3><p><a href="${E(row.website_url)}" target="_blank" rel="noopener noreferrer">打开中转站官网 ↗</a> · <a href="${E(row.login_url)}" target="_blank" rel="noopener noreferrer">打开探测账号登录页 ↗</a></p><p><b>通知邮箱：</b>${E(row.email || "未提供")}</p><p><b>其他联系：</b>${E(row.contact || "未提供")}</p><p><b>提交：</b>${E(this.date(row.created_at))}</p><p class="application-notes"><b>补充说明：</b>${E(row.notes || '未填写')}</p><section class="application-credentials"><h3>专用探测账号</h3><p class="tabs-note">点击后读取解密凭据并记录操作日志。关闭窗口会清空当前显示。</p><button type="button" class="btn" data-app-credentials>查看探测账号密码</button><div data-app-secret-fields hidden><div class="field-row"><label class="field"><span>探测账号</span><input readonly data-application-secret aria-label="探测账号" autocomplete="off"></label><label class="field"><span>探测密码</span><input readonly type="password" data-application-secret data-password aria-label="探测密码" autocomplete="off"></label></div><button type="button" class="text-btn" data-app-show-password>显示密码</button><button type="button" class="text-btn" data-app-hide-credentials>隐藏并清空</button></div></section>${approved?`<div class="notice">已创建隐藏、暂停的中转站。请在中转站管理里配置 API Key、核对模型和预算，配置完成后再启用检测。<a href="#stations">打开中转站管理 →</a></div>`:''}${c.select('status','审核处理',approved?[['approved',this.statuses.approved]]:Object.entries(this.statuses),row.status)}${c.area('note','内部审核备注',row.note || '', '记录账号核验、额度、沟通情况或未通过原因；不公开。','maxlength="2000"')}<div data-app-import hidden><div class="notice">通过时创建隐藏且暂停的站点，不会自动发起测试或公开排名。请登录探测账号后填写实际接口与模型。</div>${c.input('base_url','检测接口地址','','url','例如 https://api.example.com/v1','maxlength="500"')}${c.select('protocol','接口协议',[['openai','OpenAI 兼容'],['anthropic','Anthropic Messages']],'openai')}${c.area('models','待检测模型 ID','','每行一个实际模型 ID，最多 30 个。','maxlength="4600"')}</div>${row.reviewed_at?`<p class="tabs-note">最近处理：${E(row.reviewed_by)} · ${E(this.date(row.reviewed_at))}</p>`:''}</div>`;
+    const body=`<div class="application-detail"><h3>${E(row.name)}</h3><p><a href="${E(row.website_url)}" target="_blank" rel="noopener noreferrer">打开中转站官网 ↗</a> · <a href="${E(row.login_url)}" target="_blank" rel="noopener noreferrer">打开探测账号登录页 ↗</a></p><p><b>通知邮箱：</b>${E(row.email || "未提供")}</p><p><b>其他联系：</b>${E(row.contact || "未提供")}</p><p><b>提交：</b>${E(this.date(row.created_at))}</p><p class="application-notes"><b>补充说明：</b>${E(row.notes || '未填写')}</p><section class="application-credentials"><h3>专用探测账号</h3><p class="tabs-note">点击查看后显示账号和明文密码，并记录查看操作。关闭窗口会清空当前显示。</p><button type="button" class="btn" data-app-credentials>查看探测账号密码</button><div data-app-secret-fields hidden><div class="field-row"><label class="field"><span>探测账号</span><input readonly data-application-secret aria-label="探测账号" autocomplete="off"></label><label class="field"><span>探测密码</span><input readonly type="password" data-application-secret data-password aria-label="探测密码" autocomplete="off"></label></div><div class="credential-actions"><button type="button" class="btn small" data-app-copy="account">复制账号</button><button type="button" class="btn small" data-app-copy="password">复制密码</button><button type="button" class="btn small" data-app-show-password>隐藏密码</button><button type="button" class="text-btn" data-app-hide-credentials>清空凭据</button></div></div></section>${approved?`<div class="notice">已创建隐藏、暂停的中转站。请在中转站管理里配置 API Key、核对模型和预算，配置完成后再启用检测。<a href="#stations">打开中转站管理 →</a></div>`:''}${c.select('status','审核处理',approved?[['approved',this.statuses.approved]]:Object.entries(this.statuses),row.status)}${c.area('note','内部审核备注',row.note || '', '记录账号核验、额度、沟通情况或未通过原因；不公开。','maxlength="2000"')}<div data-app-import hidden><div class="notice">通过时创建隐藏且暂停的站点，不会自动发起测试或公开排名。请登录探测账号后填写实际接口与模型。</div>${c.input('base_url','检测接口地址','','url','例如 https://api.example.com/v1','maxlength="500"')}${c.select('protocol','接口协议',[['openai','OpenAI 兼容'],['anthropic','Anthropic Messages']],'openai')}${c.area('models','待检测模型 ID','','每行一个实际模型 ID，最多 30 个。','maxlength="4600"')}</div>${row.reviewed_at?`<p class="tabs-note">最近处理：${E(row.reviewed_by)} · ${E(this.date(row.reviewed_at))}</p>`:''}</div>`;
     c.openDialog('收录申请审核',body,'station-application-review','保存处理');
     const editor=document.getElementById('editor'),form=editor.querySelector('form');
     const update=()=>{
@@ -50,10 +50,24 @@ const AdminApplications = {
         const secret=await c.api('admin/station-applications/'+id+'/credentials','POST',{});
         if(!form.isConnected || !editor.open)return;
         form.querySelector('[aria-label="探测账号"]').value=secret.username;
-        form.querySelector('[aria-label="探测密码"]').value=secret.password;
+        const password = form.querySelector('[data-password]');
+        password.value = secret.password;
+        password.type = 'text';
+        form.querySelector('[data-app-show-password]').textContent = '隐藏密码';
         form.querySelector('[data-app-secret-fields]').hidden=false;button.hidden=true;
       }catch(e){error.textContent=e.message;}finally{button.disabled=false;}
     });
+    form.querySelectorAll('[data-app-copy]').forEach(button => button.addEventListener('click', async () => {
+      const field = form.querySelector(button.dataset.appCopy === 'password' ? '[data-password]' : '[aria-label="探测账号"]');
+      if (!field.value) return;
+      try {
+        await navigator.clipboard.writeText(field.value);
+        c.toast(button.dataset.appCopy === 'password' ? '密码已复制' : '账号已复制');
+      } catch {
+        field.focus(); field.select();
+        c.toast('请使用系统复制快捷键');
+      }
+    }));
     form.querySelector('[data-app-show-password]').addEventListener('click',event=>{
       const input=form.querySelector('[data-password]');input.type=input.type==='password'?'text':'password';event.currentTarget.textContent=input.type==='password'?'显示密码':'隐藏密码';
     });

@@ -321,6 +321,17 @@ test('检测完成不冒充未见掺水或未见降智，未测和结论不足�
   assert.ok(c.qualitySummary(r).includes('暂无法判断'));
 });
 
+test('近亲指纹单独显示原因且不计模型不符风险',()=>{
+  const c=client(),r=row();
+  r.quality={identity:{status:'related',reports:3,flagged:0,related_reports:3,reason:'known_confusion',explanation:'近亲型号区分度有限 <script>',scores:[]}};
+  const summary=c.qualitySummary(r);
+  assert.match(summary,/指纹相近/);
+  assert.match(summary,/区分度有限 &lt;script&gt;/);
+  assert.doesNotMatch(summary,/指纹相符|疑似模型不符|<script>/);
+  assert.equal(c.qualityRisk(r),0);
+  assert.match(c.qualityDetails(r,0),/3 份指纹相近/);
+});
+
 test('公开质量信号分别着色并关联依据，范围和记录时间可见', () => {
   const c = client(), r = row();
   r.quality = {

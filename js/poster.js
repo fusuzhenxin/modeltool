@@ -125,7 +125,7 @@ const Poster = {
       "4", report.test || "", Poster.blankScore(report.score), report.modelId || report.modelName || "", report.time || "",
       report.correct == null ? "" : String(report.correct), report.total == null ? "" : String(report.total),
       report.stability == null ? "" : String(report.stability), report.difficulty || "", Poster.field(report.name).slice(0, 40),
-      report.mode || ""
+      report.mode || "", ...(report.artSubject ? [report.artSubject] : [])
     ]);
   },
   unpack(token) {
@@ -316,6 +316,7 @@ const Poster = {
       stability: Poster.num(parts[7]),
       difficulty: parts[8] || "",
       name: parts[9] || "测试",
+      artSubject: parts[11] || "",
       mode,
       modeName
     };
@@ -350,8 +351,9 @@ const Poster = {
       method: payload.method || "api",
       modelCount: payload.model_count,
       builtAt: payload.built_at || "",
-      traceMeta: Object.fromEntries(["engine", "decision", "accepted_model", "unknown_probability", "reject_reason_zh",
-        "reference_only", "coverage", "reference_model", "reference_comparison", "target_outputs", "split_half_jsd"]
+      traceMeta: Object.fromEntries(["engine", "decision", "accepted_model", "unknown_probability", "reject_reason", "reject_reason_zh",
+        "reference_only", "coverage", "reference_model", "reference_comparison", "target_outputs", "split_half_jsd",
+        "baseline_model", "source_revision", "model_version", "probability_scope", "probability_status", "detector_method", "evidence"]
         .filter((key) => payload[key] !== undefined).map((key) => [key, payload[key]])),
       known,
       prediction: payload.prediction || "",
@@ -401,6 +403,7 @@ const Poster = {
       stability: test === "pelican" && task.stability != null ? task.stability : null,
       difficulty: typeof UI !== "undefined" ? UI.diffLabel(task.difficulty) : (task.difficulty || ""),
       name: task.name || ((DATA.kinds[test] || {}).label || "测试"),
+      artSubject: task.artSubject || "",
       mode,
       modeName: found ? (found.short || found.name) : ""
     };
@@ -436,15 +439,14 @@ const Poster = {
     return report;
   },
   buttons() {
-    return `<div class="share-actions" id="share-actions">
+    return `<div class="share-actions">
       <button class="btn btn-ghost btn-sm" type="button" data-action="share-poster"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 15l2.5-2.5 2 2L16 11"/></svg>分享海报</button>
       <button class="btn btn-ghost btn-sm" type="button" data-action="share-link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1.1l1.4-1.4a5 5 0 0 0-7.1-7.1l-.8.8"/><path d="M14 11a5 5 0 0 0-7.1-.1L5.5 12.3a5 5 0 0 0 7.1 7.1l.8-.8"/></svg>分享链接</button>
     </div>`;
   },
   ensureButtons() {
-    if (document.getElementById("share-actions")) return;
     const head = document.querySelector("[data-share]") || document.querySelector(".relay-head");
-    if (head) head.insertAdjacentHTML("beforeend", Poster.buttons());
+    if (head && !head.querySelector(".share-actions")) head.insertAdjacentHTML("beforeend", Poster.buttons());
   },
   current() {
     if (Poster.live) return Poster.live;
@@ -474,15 +476,19 @@ const Poster = {
     url.hash = Poster.hashFor(report, withHtml);
     return url.toString();
   },
+  shareTarget(url, report, qr) {
+    return typeof ShareStats === "undefined" ? url : ShareStats.target(url, report, qr);
+  },
   qrTarget(report) {
-    const score = Poster.link(report, false);
+    if (report.shortUrl) return { link: Poster.shareTarget(report.shortUrl, report, true), caption: report.kind === "trend" ? "扫码查看检测趋势" : "扫码查看指纹摘要" };
+    const score = Poster.shareTarget(Poster.link(report, false), report, true);
     if (!report.html) return { link: score, caption: "扫码看完整报告" };
     const full = Poster.link(report, true);
     if (full.length > 2400 || !QR.versionFor(QR.bytes(full).length)) return { link: score, caption: "扫码看分数" };
-    return { link: full, caption: "扫码看完整报告" };
+    return { link: Poster.shareTarget(full, report, true), caption: "扫码看完整报告" };
   },
   async copy(report) {
-    const url = Poster.link(report, true);
+    const url = Poster.shareTarget(Poster.link(report, true), report, false);
     try {
       await navigator.clipboard.writeText(url);
     } catch (err) {
@@ -490,9 +496,12 @@ const Poster = {
       input.value = url;
       document.body.appendChild(input);
       input.select();
-      document.execCommand("copy");
+      let copied = false;
+      try { copied = document.execCommand("copy"); } catch (_) {}
       input.remove();
+      if (!copied) return window.prompt("请复制分享链接", url);
     }
+    if (typeof ShareStats !== "undefined") ShareStats.track("copy", report);
     if (report.html) UI.toast("分享链接已复制，打开后可以直接看作品");
     else if (report.htmlOmitted) UI.toast("作品太大，分享链接里只保留了分数");
     else UI.toast("分享链接已复制");
@@ -529,6 +538,7 @@ const Poster = {
     ctx.closePath();
   },
   async draw(report) {
+    if (report?.kind === "trend") return TraceShare.drawTrend(report);
     if (report && report.kind === "public-report") return Poster.drawPublic(report);
     if (report && report.kind === "trace") return Poster.drawTrace(report);
     if (report && (report.kind === "detect" || report.kind === "task")) return Poster.drawScore(report);
@@ -716,7 +726,7 @@ const Poster = {
     ctx.font = "500 13px 'Microsoft YaHei', sans-serif";
     ctx.fillText("modeltool.cn  逐项实测可复现", 36, foot + 112);
 
-    const link = Poster.link(report);
+    const link = Poster.shareTarget(Poster.link(report), report, true);
     let modules = null;
     try { modules = QR.matrix(link); } catch (err) { modules = null; }
     const qrSize = 150;
@@ -779,7 +789,7 @@ const Poster = {
     ctx.fillStyle = "#1c2744";
     ctx.font = "700 42px 'Microsoft YaHei', sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(String(text), cx, sub ? 204 : 212);
+    ctx.fillText(String(text), cx, sub ? 204 : 212, 98);
     if (sub) {
       ctx.font = "600 14px 'Microsoft YaHei', sans-serif";
       ctx.fillStyle = "#98a2b3";
@@ -898,7 +908,9 @@ const Poster = {
     ctx.font = "500 13px 'Microsoft YaHei', sans-serif";
     const local = typeof location !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
     const source = report.kind === "public-report" && local ? "本地预览 · 二维码仅指向本机" : report.demo ? "演示数据 · 不代表实际服务" : report.kind === "trace" && report.method === "manual" ? "手动粘贴 · 未核验回答来源" : "逐项实测可复现";
-    ctx.fillText("modeltool.cn  " + source, 36, foot + 112);
+    const caption = report.shortUrl && local ? "本地预览 · 二维码仅指向本机" : report.kind === "trend" ? "中转站已匿名 · 检测趋势摘要" : source;
+    ctx.fillText("modeltool.cn  " + caption, 36, foot + 112);
+    if (report.withoutLink) return;
     const qr = Poster.qrTarget(report);
     let modules = null;
     try { modules = QR.matrix(qr.link); } catch (err) { modules = null; }
@@ -1055,7 +1067,7 @@ const Poster = {
     return canvas;
   },
   fileName(report) {
-    const named = { relay: "中转站检测海报", detect: "模型检测海报", trace: "指纹检测海报" }[report.kind];
+    const named = { relay: "中转站检测海报", detect: "模型检测海报", trace: "指纹检测海报", trend: "指纹检测趋势海报" }[report.kind];
     const base = named || ((report.name || "测试报告") + "海报");
     return base.replace(/[\\/:*?"<>|]/g, "") + ".png";
   },
@@ -1082,8 +1094,10 @@ const Poster = {
       link.href = image.src;
       link.download = Poster.fileName(report);
       link.click();
+      if (typeof ShareStats !== "undefined") ShareStats.track("download", report);
     });
     document.body.appendChild(mask);
+    if (typeof ShareStats !== "undefined") ShareStats.track("poster", report);
   }
 };
 

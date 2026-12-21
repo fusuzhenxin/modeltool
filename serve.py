@@ -9,7 +9,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 mimetypes.add_type("image/x-icon", ".ico")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -17,6 +17,7 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from backend import trace_shares
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PORT = 8766
@@ -685,6 +686,20 @@ def api_post(path, raw):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def _share_dir(self):
+        folder = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share"), "ModelTool", "preview")
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def _share_response(self, status, content, mime):
+        body = content.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Robots-Tag", "noindex, nofollow")
+        self.end_headers()
+        self.wfile.write(body)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
 
@@ -750,6 +765,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith("/s/"):
+            status, html = trace_shares.page(self._share_dir(), self.path.split("?", 1)[0][3:],
+                headers=self.headers, qr=parse_qs(urlparse(self.path).query).get("qr") == ["1"])
+            return self._share_response(status, html, "text/html")
         if self.path.split("?", 1)[0] == "/api/status":
             self._serve_status()
             return
@@ -795,6 +814,23 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if path in ("/api/trace-shares", "/api/public/share-stats"):
+            if path == "/api/public/share-stats" and self.headers.get("Origin") != self._origin():
+                return self.send_error(403)
+            if self.headers.get("Origin", self._origin()) != self._origin() or self.headers.get_content_type() != "application/json":
+                return self.send_error(403)
+            length = self.headers.get("Content-Length", "")
+            if not length.isdecimal() or len(length) > 6 or int(length) > trace_shares.MAX_BYTES:
+                return self.send_error(413)
+            try:
+                raw = self.rfile.read(int(length))
+                if path == "/api/public/share-stats":
+                    data = trace_shares.event(self._share_dir(), raw, self.client_address[0])
+                else:
+                    data = trace_shares.create(self._share_dir(), raw)
+                return self._share_response(200, json.dumps(data), "application/json")
+            except trace_shares.ShareError as exc:
+                return self._share_response(exc.status, json.dumps({"detail": str(exc)}), "application/json")
         if path not in ("/api/chat", "/api/probe"):
             self.send_error(404)
             return

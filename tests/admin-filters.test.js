@@ -13,13 +13,15 @@ function setup() {
       getElementById(id) { return id === "admin-app" ? app : id === "list-content" ? list : id === "bulk-count" ? null : { addEventListener() {} }; },
       addEventListener(type, handler) { handlers[type] = handler; }
     },
-    window: { addEventListener() {} }, setInterval() {}, setTimeout() {}, clearTimeout() {}
+    window: { addEventListener() {} }, setInterval() {}, setTimeout() {}, clearTimeout() {}, URLSearchParams,
+    FormData: class { constructor(form) { return new Map(Object.entries(form.values)); } }
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../admin/bulk.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/report-quality.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../admin/schedules.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../admin/announcements.js"), "utf8"), context);
   const source = fs.readFileSync(path.join(__dirname, "../admin/admin.js"), "utf8");
-  const patched = source.replace(/  start\(\);\s+return \{ refresh: loadPage \};/, "  return { state, visibleRows, testFilters, listContent, listPage, settingsPage, settingsValues };");
+  const patched = source.replace(/  start\(\);\s+return \{ refresh: loadPage \};/, "  return { state, visibleRows, testFilters, listContent, listPage, settingsPage, settingsValues, historyQuery, selectedRows, serialize, announcementFields: row => AdminAnnouncements.fields(row, input, area, select, check, timedFields, imageField) };");
   assert.notEqual(patched, source);
   vm.runInContext(patched, context);
   const admin = vm.runInContext("Admin", context);
@@ -36,6 +38,25 @@ function setup() {
   ];
   return admin;
 }
+
+test("公告编辑保留旧横条，提供弹窗字段与实时预览，保存完整配置并允许清空日期", () => {
+  const admin = setup();
+  const legacy = admin.announcementFields({ id: "old", title: "<公告>", content: "a & b" });
+  assert.match(legacy, /value="banner" selected/);
+  assert.match(legacy, /&lt;公告&gt;/);
+  assert.match(legacy, /a &amp; b/);
+  assert.match(legacy, /name="display_date"[^>]+value=""/);
+  const values = { title: "更新", content: "第一行\n第二行", link: "/points", placement: "home", tone: "success", background_color: "#65a30d", text_color: "#ffffff", display_mode: "popup", icon: "https://example.com/icon.png", display_date: "2026-12-01", button_text: "去兑换", enabled: "on", pinned: "on", starts_at: "", ends_at: "", order: "5" };
+  const fields = admin.announcementFields(values);
+  for (const key of ["display_mode", "icon", "display_date", "button_text"]) assert.match(fields, new RegExp(`name="${key}"`));
+  assert.match(fields, /data-notice-preview/);
+  const saved = admin.serialize({ values }, "announcements");
+  for (const key of ["display_mode", "icon", "display_date", "button_text", "link", "content"]) assert.equal(saved[key], values[key]);
+  assert.equal(saved.order, 5);
+  assert.equal(saved.enabled, true);
+  assert.equal(saved.pinned, true);
+  assert.equal(admin.serialize({ values: { ...values, display_date: "" } }, "announcements").display_date, null);
+});
 
 test("检测设置区分自动、单次无上限和每日额度，并正确保存 0", () => {
   const admin=setup();
@@ -176,4 +197,45 @@ test("三个页面的完整工具栏包含两个筛选，重新渲染保留已�
     assert.match(html, /value="m" selected/);
     assert.match(html, /value="site_relay" selected/);
   }
+});
+
+test("历史明细按服务端总数翻页，返回第二页也展示全部当前记录", () => {
+  const admin=setup();
+  Object.assign(admin.state,{route:"jobs",historyMode:true,page:2,historyData:{total:305,pages:26,models:["old-model"],kinds:["site_trace"]},rows:[{id:"old-failure",station_id:"s",model:"old-model",kind:"site_trace",status:"failed",stat_outcome:"upstream",error:"HTTP 502",created:1}]});
+  const html=admin.listContent();
+  assert.match(html,/共 305 条记录/);
+  assert.match(html,/2 \/ 26/);
+  assert.match(html,/data-bulk-id="old-failure"/);
+  assert.match(html,/计入接口失败/);
+  assert.match(html,/选择本页全部记录/);
+  assert.doesNotMatch(html,/全选筛选结果|展示最近 300 条/);
+  const toolbar=admin.listPage();
+  assert.match(toolbar,/id="station-filter"/);
+  assert.match(toolbar,/id="exclusion-filter"/);
+  assert.match(toolbar,/id="history-start"/);
+  assert.match(toolbar,/value="old-model"/);
+});
+
+test("历史筛选包含精确模型、排除状态和北京时间日期，保留跨页勾选数据", () => {
+  const admin=setup();
+  Object.assign(admin.state,{route:"jobs",historyMode:true,page:3,modelFilter:"gpt 6",testFilter:"site_relay",stationFilter:"s",exclusionFilter:"included",filter:"failed",startDate:"2026-11-24",endDate:"2026-11-30",search:"HTTP 502"});
+  const query=new URLSearchParams(admin.historyQuery());
+  assert.deepEqual(Object.fromEntries(query),{page:"3",page_size:"12",station_id:"s",model:"gpt 6",kind:"site_relay",status:"failed",exclusion:"included",q:"HTTP 502",start:"2026-11-24",end:"2026-11-30"});
+  admin.state.historySelected.set("previous",{id:"previous",model:"old"});
+  admin.state.historySelected.set("unselected",{id:"unselected"});
+  admin.state.rows=[{id:"current",model:"new"}];
+  admin.state.selected=new Set(["previous","current"]);
+  assert.equal(JSON.stringify(admin.selectedRows().map(row=>row.id)),JSON.stringify(["previous","current"]));
+});
+
+test("历史第二页勾选全页不会切片为空，已排除记录提供恢复入口", async () => {
+  const admin=setup();
+  const row={id:"old",model:"m",station_id:"s",kind:"site_relay",status:"failed",exclusion:{active:true,reason:"test_invalid"}};
+  Object.assign(admin.state,{route:"jobs",historyMode:true,page:2,historyData:{pages:2,total:13},rows:[row]});
+  await admin.handlers.change({target:{id:"",dataset:{},checked:true,hasAttribute:name=>name==="data-bulk-page"}});
+  assert.equal(JSON.stringify([...admin.state.selected]),'["old"]');
+  const html=admin.listContent();
+  assert.match(html,/已排除统计/);
+  assert.match(html,/data-action="restore-job"/);
+  assert.match(html,/data-bulk-id="old"[^>]*checked/);
 });

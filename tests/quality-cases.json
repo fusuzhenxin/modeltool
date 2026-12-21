@@ -333,7 +333,7 @@
   {
     "name": "已知混淆组合不判定身份 gpt-6-astra / gpt-6.1-sol",
     "model": "gpt-6-astra",
-    "expected": "inconclusive",
+    "expected": "related",
     "section": {
       "claimed": "gpt-6-astra",
       "prediction": "gpt-6.1-sol",
@@ -345,12 +345,13 @@
       "engine": "modeltrace-v6",
       "decision": "accept",
       "accepted_model": "gpt-6.1-sol"
-    }
+    },
+    "expected_reason": "known_confusion"
   },
   {
     "name": "已知混淆组合不判定身份 gpt-6.1-sol / gpt-6-astra",
     "model": "gpt-6.1-sol",
-    "expected": "inconclusive",
+    "expected": "related",
     "section": {
       "claimed": "gpt-6.1-sol",
       "prediction": "gpt-6-astra",
@@ -362,12 +363,13 @@
       "engine": "modeltrace-v6",
       "decision": "accept",
       "accepted_model": "gpt-6-astra"
-    }
+    },
+    "expected_reason": "known_confusion"
   },
   {
-    "name": "已知混淆组合不判定身份 gpt-6-astra / gpt-6-astra",
+    "name": "已知近亲组内同名且通过归因时正常相符",
     "model": "gpt-6-astra",
-    "expected": "inconclusive",
+    "expected": "consistent",
     "section": {
       "claimed": "gpt-6-astra",
       "prediction": "gpt-6-astra",
@@ -379,6 +381,349 @@
       "engine": "modeltrace-v6",
       "decision": "accept",
       "accepted_model": "gpt-6-astra"
-    }
+    },
+    "expected_reason": "model_match"
+  },
+  {
+    "name": "新版接受归因不再叠加旧版八成门槛",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "m"
+    },
+    "model": "m",
+    "expected": "consistent",
+    "expected_reason": "model_match"
+  },
+  {
+    "name": "新版拒绝归因具体说明库外或采样条件问题",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.9,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "reject",
+      "accepted_model": null,
+      "reject_reason": "outside_library_or_incompatible"
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "outside_library"
+  },
+  {
+    "name": "新版近亲候选未通过区分度时仍无结论",
+    "section": {
+      "kind": "trace",
+      "claimed": "gpt-6-astra",
+      "prediction": "gpt-6.1-sol",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.5,
+      "runner_up": 0.49,
+      "engine": "modeltrace-v6",
+      "decision": "reject",
+      "accepted_model": null,
+      "reject_reason": "insufficient_margin_over_rival"
+    },
+    "model": "gpt-6-astra",
+    "expected": "inconclusive",
+    "expected_reason": "close_candidates"
+  },
+  {
+    "name": "新版接受其他型号仍为疑似不符",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "other",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "other"
+    },
+    "model": "m",
+    "expected": "mismatch",
+    "expected_reason": "model_mismatch"
+  },
+  {
+    "name": "新版接受型号和候选冲突不判相符",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "other"
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "conflicting_attribution"
+  },
+  {
+    "name": "新版接受但回答不足仍不判相符",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 2,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "m"
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "insufficient_samples"
+  },
+  {
+    "name": "新版手动回答仍只供参考",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "manual",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "m"
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "manual_source"
+  },
+  {
+    "name": "新版无宣称型号基准不判相符",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": false,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "m"
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "no_baseline"
+  },
+  {
+    "name": "新版缺少接受型号需解释证据不全",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": null
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "missing_attribution"
+  },
+  {
+    "name": "旧版候选六成七仍保留旧门槛",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": null,
+      "decision": null,
+      "accepted_model": null
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "low_support"
+  },
+  {
+    "name": "示例基准高占比仍不作身份判断",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.99,
+      "runner_up": 0.01,
+      "engine": "one-token",
+      "decision": "accept",
+      "accepted_model": "m",
+      "reference_only": true,
+      "coverage": "sample"
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "reference_only"
+  },
+  {
+    "name": "新版已拒绝但拒绝码未知仍不判相符",
+    "section": {
+      "kind": "trace",
+      "claimed": "m",
+      "prediction": "m",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.67,
+      "runner_up": 0.25,
+      "engine": "modeltrace-v6",
+      "decision": "reject",
+      "accepted_model": null,
+      "reject_reason": "constructor"
+    },
+    "model": "m",
+    "expected": "inconclusive",
+    "expected_reason": "attribution_rejected"
+  },
+  {
+    "name": "截图中的同名 94.30% 通过归因后相符",
+    "model": "gpt-6.1-sol",
+    "section": {
+      "claimed": "gpt-6.1-sol",
+      "prediction": "gpt-6.1-sol",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.943,
+      "runner_up": 0.0417,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "gpt-6.1-sol"
+    },
+    "expected": "consistent",
+    "expected_reason": "model_match"
+  },
+  {
+    "name": "同名高占比但算法拒绝时仍不能相符",
+    "model": "gpt-6.1-sol",
+    "section": {
+      "claimed": "gpt-6.1-sol",
+      "prediction": "gpt-6.1-sol",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.943,
+      "runner_up": 0.0417,
+      "engine": "modeltrace-v6",
+      "decision": "reject",
+      "accepted_model": null,
+      "reject_reason": "insufficient_margin_over_rival"
+    },
+    "expected": "inconclusive",
+    "expected_reason": "close_candidates"
+  },
+  {
+    "name": "同名高占比但有效回答不足时仍不能相符",
+    "model": "gpt-6.1-sol",
+    "section": {
+      "claimed": "gpt-6.1-sol",
+      "prediction": "gpt-6.1-sol",
+      "known": true,
+      "method": "api",
+      "used_outputs": 2,
+      "probability": 0.943,
+      "runner_up": 0.0417,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "gpt-6.1-sol"
+    },
+    "expected": "inconclusive",
+    "expected_reason": "insufficient_samples"
+  },
+  {
+    "name": "同名手动输入仍仅供参考",
+    "model": "gpt-6.1-sol",
+    "section": {
+      "claimed": "gpt-6.1-sol",
+      "prediction": "gpt-6.1-sol",
+      "known": true,
+      "method": "manual",
+      "used_outputs": 3,
+      "probability": 0.943,
+      "runner_up": 0.0417,
+      "engine": "modeltrace-v6",
+      "decision": "accept",
+      "accepted_model": "gpt-6.1-sol"
+    },
+    "expected": "inconclusive",
+    "expected_reason": "manual_source"
+  },
+  {
+    "name": "同名缺少完整归因结论仍不能相符",
+    "model": "gpt-6.1-sol",
+    "section": {
+      "claimed": "gpt-6.1-sol",
+      "prediction": "gpt-6.1-sol",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.943,
+      "runner_up": 0.0417,
+      "engine": "modeltrace-v6",
+      "decision": null,
+      "accepted_model": null
+    },
+    "expected": "inconclusive",
+    "expected_reason": "missing_attribution"
+  },
+  {
+    "name": "旧版近亲组同名通过原有门槛也相符",
+    "model": "gpt-6.1-sol",
+    "section": {
+      "claimed": "gpt-6.1-sol",
+      "prediction": "gpt-6.1-sol",
+      "known": true,
+      "method": "api",
+      "used_outputs": 3,
+      "probability": 0.943,
+      "runner_up": 0.0417,
+      "engine": "legacy",
+      "decision": null,
+      "accepted_model": null
+    },
+    "expected": "consistent",
+    "expected_reason": "model_match"
   }
 ]

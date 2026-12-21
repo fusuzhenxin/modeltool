@@ -54,9 +54,23 @@ class AdvertisingTests(unittest.TestCase):
         self.assertEqual(statuses.count(200), 1, statuses)
         self.assertEqual(statuses.count(409), 4, statuses)
 
+    def test_brand_placements_have_independent_capacity_and_public_delivery(self):
+        for placement in ("intro_card", "intro_banner"):
+            body = self.ad(placement=placement, starts_at=None, ends_at=None, booking_status="published")
+            response = self.save(body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.save(body).status_code, 409)
+        public = self.client.get("/api/public/bootstrap", headers={"Referer": "http://127.0.0.1/index.html"}).json()["ads"]
+        self.assertEqual({row["placement"] for row in public}, {"intro_card", "intro_banner"})
+        self.assertTrue(all(row.get("tracking_token") for row in public))
+        overview = self.overview().json()
+        for placement in ("intro_card", "intro_banner"):
+            slot = next(row for row in overview["slots"] if row["key"] == placement)
+            self.assertEqual((slot["capacity"], slot["remaining"]), (1, 0))
+
     def test_prices_pending_free_quotes_and_auth(self):
         result = self.overview().json()
-        self.assertEqual(result["totals"]["capacity"], 14)
+        self.assertEqual(result["totals"]["capacity"], 16)
         self.assertTrue(all(s["daily_cents"] is None for s in result["slots"]))
         path = "/api/admin/advertising/prices/banner"
         self.assertEqual(self.client.put(path, json={"daily_cents": 1200}).status_code, 403)

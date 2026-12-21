@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="stylesheet" href="css/privacy.css?v=20261217-all">
+  <script src="js/privacy.js?v=20261217-all"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude 环境检测 - 出口 IP、WebRTC 与官方端点 | 大模型降智检测</title>
+  <meta name="description" content="在浏览器检查 IPv4、IPv6、WebRTC UDP 出口、IP 归属与 Claude 官方端点连接，导出脱敏网络报告和排查建议，无需填写 API 密钥。当 Claude 页面连接异常时，可对照浏览器访问网页和发送 UDP 流量时的出口，查看哪些端点连通、哪些探测未完成，再把脱敏后的结果附在问题反馈里。">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <meta name="theme-color" content="#3B5FFA">
+  <link rel="canonical" href="https://www.modeltool.cn/claude.html">
+  <link rel="icon" href="assets/favicon-32.png" type="image/png">
+  <script>
+    try { const theme=localStorage.getItem("modeltool-theme");if(theme==="dark"||theme==="light")document.documentElement.setAttribute("data-theme",theme); } catch (_) {}
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261219-profile-menu">
+  <link rel="stylesheet" href="css/ads.css?v=20261217-all">
+  <link rel="stylesheet" href="css/announcements.css?v=20261217-all">
+  <link rel="stylesheet" href="css/claude-network.css?v=20261217-all">
+</head>
+<body class="claude-network-page">
+  <div id="app"><main class="page"><div class="container"><h1>Claude 环境检测</h1><p>检查浏览器网络出口、WebRTC 和 Claude 官方端点连接。启用 JavaScript 后，点击开始检测运行真实探针。</p><p>检测不需要 API 密钥。DNS 结果仅反映观测服务看到的解析器，无法确认的项目保留为未确认。</p><a href="index.html">返回首页</a></div></main></div>
+  <footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid footer-grid-privacy">
+      <section>
+        <p class="footer-name">大模型降智检测</p>
+        <p>本站提供大模型评测和降智检测。你可以用自己的接口测试 GPT、Claude、DeepSeek、Kimi、通义千问、豆包、Gemini、Grok，覆盖能力测试、迷惑题、绘图和中转站稳定性。适合做模型对比，也适合在换模型或换 API 中转站之前先看有没有降智、掺水。</p>
+      </section>
+      <nav class="footer-col" aria-label="测试入口">
+        <p class="footer-label">测试入口</p>
+        <a href="index.html">大模型评测</a>
+        <a href="detect.html">大模型降智检测</a>
+        <a href="basic.html">大模型能力测试</a>
+        <a href="candy.html">迷惑题与幻觉测试</a>
+        <a href="pelican.html">鹈鹕骑车绘图测试</a>
+        <a href="works.html">HTML作品</a>
+        <a href="prompts.html">提示词库</a>
+        <a href="relay.html">AI中转站检测</a>
+        <a href="trace.html">模型指纹检测</a>
+        <a href="compare.html">大模型对比</a>
+        <a href="guide.html">评测说明</a>
+        <a href="cooperate.html">商务合作</a>
+      </nav>
+      <nav id="footer-privacy" class="footer-col" aria-labelledby="footer-privacy-title">
+        <p class="footer-label" id="footer-privacy-title">隐私说明与数据管理</p>
+        <a href="privacy.html">隐私政策</a>
+        <a href="privacy.html#preferences">本机数据管理</a>
+        <a href="privacy.html#rights">数据删除与注销</a>
+      </nav>
+      <nav class="footer-col" aria-label="热门模型评测">
+        <p class="footer-label">热门模型评测</p>
+        <a href="guide.html#gpt">GPT评测</a>
+        <a href="guide.html#claude">Claude评测</a>
+        <a href="guide.html#deepseek">DeepSeek评测</a>
+        <a href="guide.html#kimi">Kimi评测</a>
+        <a href="guide.html#qwen">通义千问评测</a>
+        <a href="guide.html#doubao">豆包评测</a>
+        <a href="guide.html#gemini">Gemini评测</a>
+        <a href="guide.html#grok">Grok评测</a>
+      </nav>
+    </div>
+    <div class="footer-bottom">
+      <span>大模型降智检测</span>
+      <span>接口密钥只保存在本地浏览器，不会写入导出报告</span>
+    </div>
+  </div>
+</footer>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="js/report-quality.js?v=20261217-all"></script>
+  <script src="js/data.js?v=20261217-all"></script>
+  <script src="js/engine.js?v=20261217-all"></script>
+  <script src="js/store.js?v=20261220-profiles3"></script>
+  <script src="js/ui.js?v=20261219-profile-menu"></script>
+  <script src="js/probe.js?v=20261217-all"></script>
+  <script src="js/relay-public.js?v=20261217-all"></script>
+  <script src="js/relay-directory.js?v=20261217-all"></script>
+  <script src="js/examples.js?v=20261217-all"></script>
+  <script src="js/announcements.js?v=20261217-all"></script>
+  <script src="js/public-data.js?v=20261217-all"></script>
+  <script src="js/ad-analytics.js?v=20261217-all"></script>
+  <script src="js/ads.js?v=20261217-all"></script>
+  <script src="js/test-usage.js?v=20261217-all"></script>
+  <script src="js/pages.js?v=20261220-stats"></script>
+  <script src="js/claude-risk.js?v=20261217-all"></script>
+  <script src="js/qr.js?v=20261217-all"></script>
+  <script src="js/share-stats.js?v=20261220-stats"></script>
+  <script src="js/claude-network-share.js?v=20261220-stats"></script>
+  <script src="js/claude-network.js?v=20261217-all"></script>
+  <script>App.start("claude");</script>
+</body>
+</html>

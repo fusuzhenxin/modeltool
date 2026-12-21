@@ -51,7 +51,7 @@ test('日报、稳定性、作品和提案均有申请入口，申请页自身�
   const context=vm.createContext({Store:{api:()=>({}),user:()=>null},document:{documentElement:{getAttribute:()=>null}},location:{pathname:'/relays.html',search:''}});
   vm.runInContext(source('js/ui.js'),context);
   // Keep the test focused on real shared-shell markup instead of data-dependent nav widgets.
-  const UI=vm.runInContext('UI',context);UI.veridropCard=()=>'';
+  const UI=vm.runInContext('UI',context);UI.sponsorCard=()=>'';
   for(const active of ['relay-public','relay-stability','relay-artworks','examples','proposals','relay']) {
     const html=UI.shell(active,'<div class="page-head"><h1>Page</h1></div>');
     assert.match(html,/class="relay-apply-entry"/);assert.match(html,/href="relay-apply.html"/);

@@ -4,7 +4,7 @@
 const AdminSelect = (() => {
   let opened, serial = 0;
   function enhance(root = document) {
-    root.querySelectorAll("select:not([data-enhanced])").forEach((select) => {
+    root.querySelectorAll("select:not([data-enhanced]):not([data-native])").forEach((select) => {
       select.dataset.enhanced = "true";
       const id = "admin-select-" + ++serial;
       const wrap = document.createElement("div"); wrap.className = "admin-select";

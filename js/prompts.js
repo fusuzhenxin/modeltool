@@ -527,3 +527,50 @@ HTML_WORKS.forEach((row) => {
     href: "work.html?id=" + row[0]
   });
 });
+
+const motionStudies = [
+  ...DATA.cyclingSubjects,
+  {
+    id: "octopus-drums", title: "章鱼打鼓",
+    summary: "八条腕足里，哪两条在打鼓？看两支鼓槌如何左右交替。",
+    task: "画一只坐在两面小鼓后面的章鱼，八条腕足能分别辨认。两条腕足各握一支鼓槌，交替完成抬槌、落槌、触鼓和回弹。槌头碰到哪一边，那一边的鼓面才起一圈波纹。镜头固定，完整节奏循环播放。",
+    check: "数出八条腕足；左右槌交替触鼓；鼓面波纹跟触点同时出现。",
+    href: "work.html?id=octopus-drums"
+  },
+  {
+    id: "panda-unicycle", title: "熊猫骑独轮车",
+    summary: "只有一个轮子。看熊猫的脚、踏板和轮轴能不能一直对上。",
+    task: "画一只熊猫坐在独轮车鞍座上，沿竹林小路向前骑。整车只有一个车轮，两个踏板绕同一轮轴相差半圈。双脚始终踩住踏板，双臂向两侧张开保持平衡。用滚动的地面表现前进，一圈结束后动作自然衔接。",
+    check: "轮子只有一个；两只脚分别贴着对置的踏板；轮子转动时地面向后经过。",
+    href: "work.html?id=panda-unicycle"
+  },
+  {
+    id: "otter-shell", title: "海獭敲贝壳",
+    summary: "一只仰泳的海獭，胸口的石头是它的小砧板。",
+    task: "画一只海獭仰躺在水面，在胸前托稳一块石头，用前爪把贝壳举起、敲到石头上、再抬起。第三下才出现裂纹。身体随波起伏时，贝壳、石头和前爪之间的位置保持连贯。",
+    check: "石头跟随胸口漂浮；贝壳在接触石面后才弹起；裂纹出现在第三次接触之后。",
+    href: "https://www.montereybayaquarium.org/animals-the-ocean/animals-a-to-z/sea-otter", linkLabel: "看海獭的取食习性 · 蒙特雷湾水族馆"
+  },
+  {
+    id: "camera-iris", title: "相机光圈开合",
+    summary: "从镜头正面观察六片叶片怎样围出一个大小可变的通光孔。",
+    task: "正面绘制一个相机镜头和六片相互搭接的光圈叶片。用滑块控制开合，再提供自动往返演示。每片叶片绕自己的固定轴同时转动，中央孔口逐渐缩小再放大，透过孔口能看到后面的亮色背景。",
+    check: "固定转轴的位置不动；六片叶片共同围成孔口；改变开度时能看见的背景面积随之变化。",
+    href: "https://ciechanow.ski/cameras-and-lenses/", linkLabel: "看镜头与光圈演示 · Bartosz Ciechanowski"
+  },
+  {
+    id: "pendulum-wave", title: "摆锤波",
+    summary: "一排摆锤同时放手，从整齐到错落，再回到同一拍。",
+    task: "从斜前方画一排九个长度依次变化的摆锤，从同一侧同时释放。让它们在同一段演示时间内依次完成整数个、相差一周的摆动。展示中途波形和最后重新对齐的瞬间，提供暂停按钮。",
+    check: "悬点固定、绳长各自恒定；各球摆动快慢不同；一次循环结束时各球重新同相。",
+    href: "https://www.youtube.com/watch?v=yVkdfJ9PkRQ", linkLabel: "看摆锤波实验 · 哈佛大学"
+  }
+];
+const motionInstructions = "只输出一个可离线打开的完整 HTML 文件，用内联 SVG 或 Canvas 绘制动画，提供暂停与继续按钮。";
+motionStudies.forEach(({ id, title, summary, task, check, href, linkLabel }) => {
+  PROMPTS.push({
+    id: "html-" + id, title, summary, check, href, linkLabel: linkLabel || "查看接口实测作品",
+    category: "html", tags: ["HTML", "动作观察"], difficulty: "hard", model: "code",
+    system: motionInstructions, user: task, prompt: motionInstructions + "\n\n" + task
+  });
+});

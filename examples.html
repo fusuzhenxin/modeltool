@@ -2,16 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <!-- Google Tag Manager -->
-  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-NZQCMHPP"></script>
-<script async src="https://www.googletagmanager.com/gtm.js?id=GTM-W9NRQXSR"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-  </script>
-  <!-- End Google Tag Manager -->
-  <script defer src="https://un.howtoken.tech/script.js" data-website-id="c0a6b700-a6a3-4e75-a29f-de5b110ec9aa"></script>
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="stylesheet" href="css/privacy.css?v=20261217-all">
+  <script src="js/privacy.js?v=20261217-all"></script>
   <script>
     (function () {
       try {
@@ -22,7 +15,7 @@
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>检测案例 - 公开作品与评分依据 | 大模型降智检测</title>
-  <meta name="description" content="不用填写 API 密钥，先看公开鹈鹕作品、代码结构评分和人工核对方法。每份案例标注来源与许可，帮助你理解模型检测结果。">
+  <meta name="description" content="不用填写 API 密钥，先看公开鹈鹕作品、代码结构评分和人工核对方法。每份案例标注来源与许可，帮助你理解模型检测结果。可以依次打开几种模型分别画的同一道鹈鹕骑车题，对照鸟喙、车架、轮子与脚踏的位置，再看哪些代码特征得了分。案例保留原始来源及许可，也注明原始调用参数等信息是否齐全，方便自己判断作品能说明什么。">
   <meta name="keywords" content="模型检测案例,鹈鹕骑车,代码结构评分,大模型评测">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta name="applicable-device" content="pc,mobile">
@@ -40,7 +33,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="大模型降智检测">
   <meta property="og:title" content="检测案例 - 公开作品与评分依据 | 大模型降智检测">
-  <meta property="og:description" content="不用填写 API 密钥，先看公开鹈鹕作品、代码结构评分和人工核对方法。每份案例标注来源与许可，帮助你理解模型检测结果。">
+  <meta property="og:description" content="不用填写 API 密钥，先看公开鹈鹕作品、代码结构评分和人工核对方法。每份案例标注来源与许可，帮助你理解模型检测结果。可以依次打开几种模型分别画的同一道鹈鹕骑车题，对照鸟喙、车架、轮子与脚踏的位置，再看哪些代码特征得了分。案例保留原始来源及许可，也注明原始调用参数等信息是否齐全，方便自己判断作品能说明什么。">
   <meta property="og:url" content="https://www.modeltool.cn/examples.html">
   <meta property="og:image" content="https://www.modeltool.cn/assets/og-cover.png">
   <meta property="og:image:width" content="1200">
@@ -48,11 +41,12 @@
   <meta property="og:image:alt" content="大模型降智检测">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="检测案例 - 公开作品与评分依据 | 大模型降智检测">
-  <meta name="twitter:description" content="不用填写 API 密钥，先看公开鹈鹕作品、代码结构评分和人工核对方法。每份案例标注来源与许可，帮助你理解模型检测结果。">
+  <meta name="twitter:description" content="不用填写 API 密钥，先看公开鹈鹕作品、代码结构评分和人工核对方法。每份案例标注来源与许可，帮助你理解模型检测结果。可以依次打开几种模型分别画的同一道鹈鹕骑车题，对照鸟喙、车架、轮子与脚踏的位置，再看哪些代码特征得了分。案例保留原始来源及许可，也注明原始调用参数等信息是否齐全，方便自己判断作品能说明什么。">
   <meta name="twitter:image" content="https://www.modeltool.cn/assets/og-cover.png">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "CollectionPage", "name": "检测案例 - 公开作品与评分依据 | 大模型降智检测", "url": "https://www.modeltool.cn/examples.html", "description": "不用填写 API 密钥，先看公开鹈鹕作品、代码结构评分和人工核对方法。每份案例标注来源与许可，帮助你理解模型检测结果。", "inLanguage": "zh-CN"}</script>
-  <link rel="stylesheet" href="css/style.css?v=20261125-visible-enrollment">
-  <link rel="stylesheet" href="css/ads.css?v=20261124-content-isolation">
+  <link rel="stylesheet" href="css/style.css?v=20261219-profile-menu">
+  <link rel="stylesheet" href="css/announcements.css?v=20261217-all">
+  <link rel="stylesheet" href="css/ads.css?v=20261217-all">
 </head>
 <body>
   <div id="app"></div>
@@ -66,7 +60,7 @@
 
   <footer class="site-footer">
   <div class="container">
-    <div class="footer-grid">
+    <div class="footer-grid footer-grid-privacy">
       <section>
         <p class="footer-name">大模型降智检测</p>
         <p>本站提供大模型评测和降智检测。你可以用自己的接口测试 GPT、Claude、DeepSeek、Kimi、通义千问、豆包、Gemini、Grok，覆盖能力测试、迷惑题、绘图和中转站稳定性。适合做模型对比，也适合在换模型或换 API 中转站之前先看有没有降智、掺水。</p>
@@ -85,6 +79,12 @@
         <a href="compare.html">大模型对比</a>
         <a href="guide.html">评测说明</a>
         <a href="cooperate.html">商务合作</a>
+      </nav>
+      <nav id="footer-privacy" class="footer-col" aria-labelledby="footer-privacy-title">
+        <p class="footer-label" id="footer-privacy-title">隐私说明与数据管理</p>
+        <a href="privacy.html">隐私政策</a>
+        <a href="privacy.html#preferences">本机数据管理</a>
+        <a href="privacy.html#rights">数据删除与注销</a>
       </nav>
       <nav class="footer-col" aria-label="热门模型评测">
         <p class="footer-label">热门模型评测</p>
@@ -105,21 +105,23 @@
   </div>
 </footer>
   <noscript>启用 JavaScript 后可以运行测试。本页说明可以直接阅读。</noscript>
-  <script src="js/report-quality.js?v=0.2.5"></script>
-  <script src="js/data.js?v=20261127-model-options"></script>
-  <script src="js/engine.js?v=20261124-detection-display"></script>
-  <script src="js/store.js"></script>
-  <script src="js/ui.js?v=20261125-visible-enrollment"></script>
-  <script src="js/probe.js?v=20261124-quality-labels"></script>
-  <script src="js/relay-public.js"></script>
-  <script src="js/examples.js"></script>
-  <script src="js/public-data.js?v=20261124-ad-priority"></script>
-  <link rel="stylesheet" href="css/fingerprint-report.css?v=20261124-results">
-  <script src="js/token-trace.js?v=20261127"></script>
-  <script src="js/site-report.js?v=20261127-fingerprints"></script>
-  <script src="js/ad-analytics.js?v=20261124-ad-priority"></script>
-  <script src="js/ads.js?v=20261124-ad-priority"></script>
-  <script src="js/pages.js?v=20261127-model-options"></script>
+  <script src="js/report-quality.js?v=20261217-all"></script>
+  <script src="js/data.js?v=20261217-all"></script>
+  <script src="js/engine.js?v=20261217-all"></script>
+  <script src="js/store.js?v=20261220-profiles3"></script>
+  <script src="js/ui.js?v=20261219-profile-menu"></script>
+  <script src="js/probe.js?v=20261217-all"></script>
+  <script src="js/relay-public.js?v=20261217-all"></script>
+  <script src="js/examples.js?v=20261217-all"></script>
+  <script src="js/announcements.js?v=20261217-all"></script>
+  <script src="js/public-data.js?v=20261217-all"></script>
+  <link rel="stylesheet" href="css/fingerprint-report.css?v=20261217-all">
+  <script src="js/token-trace.js?v=20261217-all"></script>
+  <script src="js/site-report.js?v=20261217-all"></script>
+  <script src="js/ad-analytics.js?v=20261217-all"></script>
+  <script src="js/ads.js?v=20261217-all"></script>
+  <script src="js/test-usage.js?v=20261217-all"></script>
+  <script src="js/pages.js?v=20261219-profile-menu"></script>
     <script>App.start("examples");</script>
 </body>
 </html>

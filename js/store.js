@@ -2,7 +2,8 @@
 const Store = (() => {
   const KEY = "model-eval-site-v1";
   const USER = "model-eval-user-v1";
-  const APIKEY = "model-eval-endpoint-v1";
+  const LEGACY_APIKEY = "model-eval-endpoint-v1";
+  const APIKEY = "model-eval-profiles-v3";
   let state = null;
 
   function blank() {
@@ -39,7 +40,11 @@ const Store = (() => {
     localStorage.setItem(KEY, JSON.stringify(state));
   }
 
-  let endpoint = { baseUrl: "", apiKey: "", modelOverride: "" };
+  const emptyEndpoint = { baseUrl: "", apiKey: "", modelOverride: "" };
+  let endpoint = emptyEndpoint;
+  let profiles = [];
+  let activeId = "";
+  let storedEndpoints = null;
   let opening = null;
 
   function init() {
@@ -122,20 +127,22 @@ const Store = (() => {
   async function sealingKey() {
     if (!crypto.subtle) throw new Error("当前页面不能加密保存密钥");
     const db = await sealDb();
-    const existing = await new Promise((resolve, reject) => {
-      const request = db.transaction("keys", "readonly").objectStore("keys").get("aes");
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
-    if (existing) return existing;
-    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction("keys", "readwrite");
-      tx.objectStore("keys").put(key, "aes");
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    return key;
+    try {
+      const existing = await new Promise((resolve, reject) => {
+        const request = db.transaction("keys", "readonly").objectStore("keys").get("aes");
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+      if (existing) return existing;
+      const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("keys", "readwrite");
+        tx.objectStore("keys").put(key, "aes");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      return key;
+    } finally { db.close(); }
   }
 
   async function encryptText(text) {
@@ -152,35 +159,131 @@ const Store = (() => {
     return new TextDecoder().decode(plain);
   }
 
+  function profileName(baseUrl) {
+    try { return new URL(baseUrl).host; } catch (_) { return "已配置接口"; }
+  }
+
+  // Keep the list safe for rendering. Decrypt only the selected or explicitly tested key.
+  function apiProfiles() {
+    return profiles.map(({ id, name, baseUrl, modelOverride }) =>
+      ({ id, name, baseUrl, modelOverride, active: id === activeId }));
+  }
+
+  async function readEndpoint(profile) {
+    if (!profile) return emptyEndpoint;
+    const { baseUrl, modelOverride } = profile;
+    try {
+      const apiKey = await decryptText(profile.apiKey);
+      if (apiKey) return { baseUrl, apiKey, modelOverride };
+    } catch (_) { /* An unavailable browser key must not overwrite other profiles. */ }
+    throw new Error("无法读取这套接口的密钥，请在接口设置中重新填写密钥。");
+  }
+
+  function storedApi() {
+    // An older page rewrites any unknown format in its single-endpoint slot.
+    return localStorage.getItem(APIKEY) ?? localStorage.getItem(LEGACY_APIKEY);
+  }
+
+  function apiCurrent() {
+    return storedApi() === storedEndpoints;
+  }
+
+  function commitProfiles(next, id, cfg) {
+    // A stale tab must not silently overwrite edits or restore deleted credentials.
+    if (!apiCurrent()) {
+      throw new Error("其他页面已更改接口设置，请刷新后重试。");
+    }
+    const raw = JSON.stringify({ v: 3, activeId: id, profiles: next });
+    localStorage.setItem(APIKEY, raw);
+    storedEndpoints = raw;
+    profiles = next;
+    activeId = id;
+    endpoint = cfg;
+  }
+
+  async function resolveApi(cfg) {
+    const baseUrl = String(cfg.baseUrl || "").trim();
+    const modelOverride = String(cfg.modelOverride || "").trim();
+    let apiKey = String(cfg.apiKey || "").trim();
+    let url;
+    try { url = new URL(baseUrl); } catch (_) { /* checked below */ }
+    if (!url || !/^https?:\/\//i.test(baseUrl) || url.username || url.password) {
+      throw new Error("请填写以 http:// 或 https:// 开头的有效接口地址，账号和密钥请勿放入地址中。");
+    }
+    if (!apiKey && cfg.id) {
+      const previous = profiles.find(item => item.id === cfg.id);
+      if (!previous || new URL(previous.baseUrl).origin !== url.origin) {
+        throw new Error("接口地址已更换，请填写新接口的密钥。");
+      }
+      apiKey = (await readEndpoint(previous)).apiKey;
+    }
+    if (!apiKey) throw new Error("请填写密钥");
+    return { baseUrl, apiKey, modelOverride };
+  }
+
   async function saveApi(cfg) {
-    const apiKey = String(cfg.apiKey || "").trim();
+    const id = cfg.id ?? activeId;
+    const previous = profiles.find(item => item.id === id);
+    if (id && !previous) throw new Error("这套接口已不存在，请刷新后重试。");
+    const next = await resolveApi({ ...cfg, id });
+    let name = String(cfg.name ?? previous?.name ?? "").trim();
+    if (previous && name === profileName(previous.baseUrl) && previous.baseUrl !== next.baseUrl) name = "";
+    const taken = label => profiles.some(item => item.id !== id && item.name === label);
+    if (!name) {
+      const host = profileName(next.baseUrl);
+      name = host;
+      for (let n = 2; taken(name); n++) name = host + " (" + n + ")";
+    } else if (taken(name)) {
+      throw new Error("这个接口名称已使用，请换一个名称。");
+    }
     const record = {
-      v: 2,
-      baseUrl: String(cfg.baseUrl || "").trim(),
-      modelOverride: String(cfg.modelOverride || "").trim(),
-      apiKey: apiKey ? await encryptText(apiKey) : { iv: "", data: "" }
+      id: id || crypto.randomUUID(), name, baseUrl: next.baseUrl, modelOverride: next.modelOverride,
+      apiKey: previous && !cfg.apiKey?.trim() ? previous.apiKey : await encryptText(next.apiKey)
     };
-    localStorage.setItem(APIKEY, JSON.stringify(record));
-    endpoint = { baseUrl: record.baseUrl, apiKey, modelOverride: record.modelOverride };
+    const list = previous ? profiles.map(item => item.id === id ? record : item) : [...profiles, record];
+    commitProfiles(list, record.id, next);
+  }
+
+  async function selectApi(id) {
+    const selected = profiles.find(item => item.id === id);
+    if (!selected) throw new Error("找不到这套接口，请刷新后重试。");
+    const cfg = await readEndpoint(selected);
+    commitProfiles(profiles, id, cfg);
+  }
+
+  async function removeApi(id) {
+    const list = profiles.filter(item => item.id !== id);
+    if (!id || list.length === profiles.length) throw new Error("找不到这套接口，请刷新后重试。");
+    if (id !== activeId) return commitProfiles(list, activeId, endpoint);
+    const cfg = await readEndpoint(list[0]);
+    commitProfiles(list, list[0]?.id || "", cfg);
   }
 
   async function loadEndpoint() {
     try {
-      const raw = localStorage.getItem(APIKEY);
-      if (!raw) {
-        endpoint = { baseUrl: "", apiKey: "", modelOverride: "" };
+      storedEndpoints = storedApi();
+      if (!storedEndpoints) return;
+      const saved = JSON.parse(storedEndpoints);
+      if (saved.v === 3) {
+        if (!Array.isArray(saved.profiles) || saved.profiles.some(item => !item?.id || !item.name)) return;
+        profiles = saved.profiles;
+        activeId = saved.activeId;
+      } else if (saved.v === 2) {
+        // Reuse the original encrypted record. Upgrade on the first explicit change.
+        const baseUrl = String(saved.baseUrl || "").trim();
+        activeId = "original";
+        profiles = [{ id: activeId, name: profileName(baseUrl), baseUrl,
+          modelOverride: String(saved.modelOverride || "").trim(), apiKey: saved.apiKey }];
+      } else {
+        await saveApi({ baseUrl: saved.baseUrl, apiKey: saved.apiKey, modelOverride: saved.modelOverride });
+        // Also upgrade the original plaintext slot to the format an old page understands.
+        const { baseUrl, apiKey, modelOverride } = profiles[0];
+        localStorage.setItem(LEGACY_APIKEY, JSON.stringify({ v: 2, baseUrl, apiKey, modelOverride }));
         return;
       }
-      const saved = JSON.parse(raw);
-      const next = {
-        baseUrl: String(saved.baseUrl || "").trim(),
-        modelOverride: String(saved.modelOverride || "").trim(),
-        apiKey: saved && saved.v === 2 ? await decryptText(saved.apiKey) : String(saved.apiKey || "")
-      };
-      endpoint = next;
-      if (!saved || saved.v !== 2) await saveApi(next);
-    } catch (err) {
-      endpoint = { baseUrl: "", apiKey: "", modelOverride: "" };
+      endpoint = await readEndpoint(profiles.find(item => item.id === activeId));
+    } catch (_) {
+      endpoint = emptyEndpoint;
     }
   }
 
@@ -284,6 +387,7 @@ const Store = (() => {
         live: true
       });
     }
+    if (item.status === "pending" && !item.usageRun && typeof TestUsage !== "undefined") item.usageRun = crypto.randomUUID();
     item.status = "running";
     item.cursor = item.cursor || 0;
     if (item.kind === "pelican" && item.stability == null) item.stability = Engine.roundStability(item.items);
@@ -298,6 +402,7 @@ const Store = (() => {
     item.cursor = item.items.length;
     item.status = "done";
     item.finishedAt = Engine.now();
+    if(item.source==="live"&&typeof MemberRewards!=="undefined")MemberRewards.finish(id);
     if (item.pelicanMode) {
       item.score = item.html ? Api.scoreArtwork(item.html) : 0;
     } else {
@@ -353,7 +458,7 @@ const Store = (() => {
     const subtypes = ["ability", "logic", "code", "qa"];
     const basicTasks = subtypes.map((kind) => latestDone((item) => item.kind === kind && isScored(item)));
     const candyTask = latestDone((item) => item.kind === "candy" && isScored(item));
-    const pelicanTask = latestDone((item) => item.kind === "pelican" && isScored(item));
+    const pelicanTask = latestDone((item) => item.kind === "pelican" && !item.artSubject && isScored(item));
     const basicKeys = basicTasks.map(modelKey);
     const basicSame = basicTasks.every(Boolean) && basicKeys.every((key) => key && key === basicKeys[0]);
     const basic = basicSame ? Math.round(basicTasks.reduce((sum, item) => sum + Number(item.score), 0) / basicTasks.length) : null;
@@ -408,5 +513,5 @@ const Store = (() => {
     };
   }
 
-  return { init, save, user, setUser, logout, api, saveApi, tasks, task, addTask, startPending, finish, stop, remove, saveCursor, recalc, reset, candyStats, basicReport, saveBasicReport, latestDone, get: () => state };
+  return { init, save, user, setUser, logout, api, apiCurrent, apiProfiles, resolveApi, saveApi, selectApi, removeApi, tasks, task, addTask, startPending, finish, stop, remove, saveCursor, recalc, reset, candyStats, basicReport, saveBasicReport, latestDone, get: () => state };
 })();

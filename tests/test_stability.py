@@ -257,6 +257,49 @@ class StabilityTests(unittest.TestCase):
         self.assertNotIn("results", summary["identity"])
         self.assertEqual(self.db.get("reports", key), before)
 
+    def test_related_fingerprint_and_reason_reach_summary_without_counting_as_failure(self):
+        model='gpt-6-astra'
+        self.job(model=model)
+        trace={'kind':'trace','engine':'modeltrace-v6','claimed':model,'prediction':'gpt-6.1-sol',
+               'accepted_model':'gpt-6.1-sol','decision':'accept','known':True,'method':'api',
+               'used_outputs':3,'probability':.849,'runner_up':.15}
+        key=self.report(model=model,result={'kind':'site_trace','protocol_tested':False,'sections':[trace]})
+        before=self.db.get('reports',key)
+        row=self.stats(model=model)
+        identity=row['quality']['identity']
+        self.assertEqual((identity['status'],identity['flagged'],identity['related_reports']),('related',0,1))
+        self.assertEqual(identity['reason'],'known_confusion')
+        self.assertIn('难以可靠区分',identity['explanation'])
+        self.assertEqual((row['samples'],row['completed'],row['failed'],row['rate']),(1,1,0,100))
+        self.assertEqual(row['quality']['records'][0]['identity'],'related')
+        self.assertEqual(row['quality']['records'][0]['identity_reason'],'known_confusion')
+        summary=self.client.get('/api/public/bootstrap?summary=true').json()['reports'][0]
+        detail=self.client.get('/api/public/bootstrap?report_id='+key).json()['reports'][0]
+        self.assertEqual(summary['identity'],detail['identity'])
+        self.assertEqual(summary['identity']['status'],'related')
+        self.assertEqual(self.db.get('reports',key),before)
+
+    def test_same_model_943_fingerprint_updates_history_summary_detail_and_stability(self):
+        model = 'gpt-6.1-sol'
+        self.job(model=model)
+        trace = {'kind':'trace','engine':'modeltrace-v6','claimed':model,'prediction':model,
+                 'accepted_model':model,'decision':'accept','known':True,'method':'api',
+                 'used_outputs':3,'probability':.943,'runner_up':.0417}
+        key = self.report(model=model,result={'kind':'site_trace','protocol_tested':False,'sections':[trace]})
+        before = self.db.get('reports',key)
+        row = self.stats(model=model)
+        self.assertEqual(row['quality']['identity']['status'],'consistent')
+        self.assertEqual(row['quality']['identity']['related_reports'],0)
+        self.assertEqual(row['quality']['identity']['flagged'],0)
+        self.assertEqual(row['quality']['records'][0]['identity'],'consistent')
+        summary = self.client.get('/api/public/bootstrap?summary=true').json()['reports'][0]
+        detail = self.client.get('/api/public/bootstrap?report_id='+key).json()['reports'][0]
+        self.assertEqual(summary['identity'],detail['identity'])
+        self.assertEqual(summary['identity']['status'],'consistent')
+        self.assertEqual(summary['identity']['reason'],'model_match')
+        self.assertEqual(summary['identity']['rule_version'],3)
+        self.assertEqual(self.db.get('reports',key),before)
+
     def test_unmeasured_and_inconclusive_quality_are_not_normal(self):
         self.job()
         self.report("bad", result={"kind": "site_pelican", "protocol_tested": False})

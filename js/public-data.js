@@ -22,7 +22,7 @@ const PublicData = {
     })();
     return PublicData.contentPending;
   },
-  async load(summary = false, contentOnly = false, reportsOnly = false) {
+  async load(summary = false, contentOnly = false, reportsOnly = false, feed = "") {
     if (contentOnly) return PublicData.loadContent();
     if (PublicData.pending) return PublicData.pending;
     // Until the service responds, never substitute preview fixtures for live data.
@@ -38,10 +38,30 @@ const PublicData = {
         if (reportsOnly) query.set("reports_only", "true");
         const id = typeof location !== "undefined" ? new URLSearchParams(location.search).get("id") : null;
         if (!summary && !contentOnly && id) query.set("report_id", id);
-        const res = await fetch("/api/public/bootstrap" + (query.size ? "?" + query : ""), { signal: abort.signal, cache: "no-store" });
+        let url = "/api/public/bootstrap" + (query.size ? "?" + query : "");
+        if (feed === "home") url = "/api/public/home-overview";
+        if (feed === "daily") {
+          const params = new URLSearchParams(location.search);
+          const daily = new URLSearchParams();
+          for (const key of ["date", "station"]) if (params.get(key)) daily.set(key, params.get(key));
+          const page = Number(params.get("page"));
+          if (Number.isSafeInteger(page) && page > 1) daily.set("page", page);
+          url = "/api/public/daily-reports" + (daily.size ? "?" + daily : "");
+        }
+        const res = await fetch(url, { signal: abort.signal, cache: "no-store" });
         if (res.status === 404 && !backend) { PublicData.live = false; return; }
         if (!res.ok) throw new Error("Public data unavailable");
         const data = await res.json();
+        if (feed === "home") {
+          if (!Array.isArray(data.latest) || !data.counts) throw new Error("Invalid homepage summary");
+          PublicData.homeOverview = data;
+          return;
+        }
+        if (feed === "daily") {
+          if (!Array.isArray(data.groups) || !Array.isArray(data.reports) || !Array.isArray(data.stations) || !data.days) throw new Error("Invalid daily reports");
+          Object.assign(PublicData, { dailyReports: data, reports: data.reports, stations: data.stations });
+          return;
+        }
         if (data.mode !== "live" || !Array.isArray(data.reports) || !Array.isArray(data.stations)) throw new Error("Invalid public data");
         Object.assign(PublicData, { live: true, reports: data.reports, stations: data.stations });
         if (!reportsOnly && !PublicData.contentReady) {
@@ -56,7 +76,7 @@ const PublicData = {
   },
   notices(home) {
     const error = PublicData.failed ? '<div class="announcement-error" role="status"><div class="container"><strong>公开数据暂时无法加载</strong> · 请稍后刷新，当前不显示检测统计。</div></div>' : "";
-    return error + PublicData.announcements.filter((r) => home || r.placement === "all").slice(0, 3).map((r, index) => {
+    return error + PublicData.announcements.filter((r) => r.display_mode !== "popup" && (home || r.placement === "all")).slice(0, 3).map((r, index) => {
       const tone = ["info", "warning", "success"].includes(r.tone) ? r.tone : "info";
       const colors = [["background_color", "--announcement-bg"], ["text_color", "--announcement-ink"]].filter(([key]) => /^#[0-9a-f]{6}$/i.test(r[key] || "")).map(([key, variable]) => `${variable}:${r[key]}`).join(";");
       const duration = Math.max(24, Math.min(180, (r.title.length + r.content.length) / 4));

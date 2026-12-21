@@ -1,5 +1,6 @@
 /* Visible ad impressions and trusted outbound clicks; admin previews never participate. */
 const AdAnalytics = {
+  selector: '#app a[data-ad-token][data-ad-zone], #app [data-ad-zone] a[data-ad-token]',
   view: typeof crypto === "undefined" ? "" : crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join(""),
   seen: new Set(), pending: [], timers: new Map(), visible: new Set(), attempts: new Map(),
   page() { return location.pathname === "/" ? "/index.html" : location.pathname; },
@@ -55,7 +56,7 @@ const AdAnalytics = {
         else { this.visible.delete(entry.target); this.cancel(entry.target); }
       }
     }, { threshold: [.5] });
-    document.querySelectorAll('#app [data-ad-zone] a[data-ad-token]').forEach(element => this.observer.observe(element));
+    document.querySelectorAll(this.selector).forEach(element => this.observer.observe(element));
   },
   init() {
     document.addEventListener("visibilitychange", () => {
@@ -66,8 +67,8 @@ const AdAnalytics = {
       if (document.visibilityState === "hidden") this.flush(true);
     });
     for (const type of ["click", "auxclick"]) document.addEventListener(type, event => {
-      if (!event.isTrusted || (type === "auxclick" && event.button !== 1) || location.pathname.startsWith("/admin")) return;
-      const link = event.target.closest('#app [data-ad-zone] a[data-ad-token]');
+      if (!event.isTrusted || event.memberSponsorTaskHandled || (type === "auxclick" && event.button !== 1) || location.pathname.startsWith("/admin")) return;
+      const link = event.target.closest(this.selector);
       if (link) this.event(link, "click");
     });
     window.addEventListener("pagehide", () => this.flush(true));

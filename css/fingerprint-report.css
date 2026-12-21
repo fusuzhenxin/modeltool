@@ -7,6 +7,7 @@
 }
 .fingerprint-report.fingerprint-consistent { --fp-accent:var(--green,#249d77); --fp-tint:var(--green-bg,#e7f8f0); }
 .fingerprint-report.fingerprint-mismatch { --fp-accent:var(--orange,#b97825); --fp-tint:var(--orange-bg,#fff5e8); }
+.fingerprint-report.fingerprint-related { --fp-accent:var(--blue,#3b5ffa); --fp-tint:var(--blue-soft,#eef2ff); }
 .fingerprint-heading { display:flex; justify-content:space-between; align-items:center; gap:14px; padding:17px 26px; border-bottom:1px solid var(--line,#e4e9f3); }
 .fingerprint-heading > div { display:flex; align-items:center; gap:10px; }
 .fingerprint-heading h3 { margin:0; font-size:16px; color:var(--ink,#233451); }

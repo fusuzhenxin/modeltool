@@ -236,8 +236,8 @@ def report_from_site(result, config, model):
             "level": relay["level"] if relay else "unknown", "score": relay["score"] if relay else None,
             "title": relay["title"] if relay else result["name"] + "已完成", "runs": 1,
             "summary": "调用本站原有题库和检测代码；基础能力、糖果、中转站、指纹与作品分别展示结果。",
-            "conditions": "本站原版检测 / " + {"easy": "简单", "medium": "中等", "hard": "困难"}[config["difficulty"]] + " / 单次输出：" + ("本站不设上限，跟随接口默认。" if config.get("output_token_limit") == 0 else str(config["output_token_limit"]) + " Token。" if config.get("output_token_limit") is not None else "按模型与项目适配（单选题 256 或 4096 Token；指纹与作品 8192 Token）。") + "单选题请求 temperature=0；ModelTrace 不额外设置温度；单词指纹参考比对固定 temperature=1、max_tokens=16，不继承单次输出上限；中转站协议检查保留各项固定参数。" + " ".join(result.get("compatibility", [])),
+            "conditions": "本站原版检测 / " + {"easy": "简单", "medium": "中等", "hard": "困难"}[config["difficulty"]] + " / 单次输出：" + ("本站不设上限，跟随接口默认。" if config.get("output_token_limit") == 0 else str(config["output_token_limit"]) + " Token。" if config.get("output_token_limit") is not None else "按模型与项目适配（单选题 256 或 4096 Token；指纹与作品 8192 Token）。") + "单选题请求 temperature=0；数字指纹不额外设置温度；单词指纹参考比对固定 temperature=1、max_tokens=16，不继承单次输出上限；中转站协议检查保留各项固定参数。" + " ".join(result.get("compatibility", [])),
             "compatibility": result.get("compatibility", []),
-            "retest": "采用本站原版流程。ModelTrace 最多 6 次收集 3 份有效回答；其他已覆盖版本采样 200 次并额外进行最多 4 次参数探测，仅作参考比对；作品参数兼容重试沿用前台。鉴权、网络或预算错误会停止任务。",
+            "retest": "采用本站原版流程。数字指纹最多 6 次收集 3 份有效回答；只提供库内候选排名，早期参考库含 78 个模型；其他已覆盖版本采样 200 次并额外进行最多 4 次参数探测，仅作参考比对；作品参数兼容重试沿用前台。鉴权、网络或预算错误会停止任务。2026-12-07 补充：参考库已更新为 82 个模型（含 11 个 Gemini 型号），前述 78 个为旧版数量。2026-12-12 补充：参考库现有 84 个模型，新增 GPT-6.3 Astra 和 Muse Ember 1.1。2026-12-17 补充：新增 DeepSeek V4.1 Flash 1214，参考库增至 85 个模型。2026-12-19 补充：新增 Gemini Helium，参考库现有 86 个模型，含 12 个 Gemini 型号。",
             "findings": findings, "checks": checks, "ability": ability, "sections": sections,
             **({"artwork": artwork} if artwork else {}), "raw": result["raw"], "request_count": result["calls"]})

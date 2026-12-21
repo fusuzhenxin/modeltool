@@ -434,4 +434,10 @@ const WORKS = [
     sourceUrl: "https://x.com/MiaAI_lab/status/2094894089481117731",
     url: "https://miaai-lab.github.io/Fable-5.1-100-HTML-Files/"
   }
-].concat(LOCAL_WORKS);
+].concat(LOCAL_WORKS, [
+  { id: "penguin-tandem", title: "两只企鹅骑双人自行车", description: "两只企鹅沿海岸共骑一辆车。暂停时可以分别看前后两组踏板和四只脚的位置。", category: "动作观察", tags: ["动作观察", "双人骑行"], source: "本站接口实测 · 请求模型 gpt-6.2-astra · 2026-12-13", file: "works/penguin-tandem-api.html" },
+  { id: "squirrel-highwheel", title: "松鼠骑高轮自行车", description: "松鼠蹬着大前轮上的踏板穿过树林。看轮圈上的亮点，可以比较前后轮的转速。", category: "动作观察", tags: ["动作观察", "高轮自行车"], source: "本站接口实测 · 请求模型 gpt-6.2-astra · 2026-12-13", file: "works/squirrel-highwheel-api.html" },
+  { id: "elephant-tricycle", title: "小象骑三轮车浇花", description: "戴草帽的小象骑过花圃，花盆靠近时用鼻子喷水。可以暂停看水滴落向哪一盆花。", category: "动作观察", tags: ["动作观察", "三轮车"], source: "本站接口实测 · 请求模型 gpt-6.2-astra · 2026-12-13", file: "works/elephant-tricycle-api.html" },
+  { id: "octopus-drums", title: "章鱼打鼓", description: "两条腕足交替落槌，点暂停可以仔细看槌头与鼓面的接触。", category: "动作观察", tags: ["动作观察", "节奏"], source: "本站接口实测 · 请求模型 gpt-6.2-astra · 2026-12-13", file: "works/octopus-drums-api.html" },
+  { id: "panda-unicycle", title: "熊猫骑独轮车", description: "熊猫在竹林里骑独轮车，两只脚跟着踏板绕同一根轴旋转。", category: "动作观察", tags: ["动作观察", "平衡"], source: "本站接口实测 · 请求模型 gpt-6.2-astra · 2026-12-13", file: "works/panda-unicycle-api.html" }
+]);

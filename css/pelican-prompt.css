@@ -1,0 +1,115 @@
+.pelican-settings-head { gap: 8px 16px; flex-wrap: wrap; }
+.pelican-subject {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.pelican-subject select {
+  width: 13em;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  scroll-margin-block: calc(var(--header) + 20px);
+}
+.pelican-subject select:hover { border-color: var(--blue-line); }
+.pelican-subject select:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .pelican-subject select, .pelican-subject select::picker(select) { appearance: base-select; }
+  .pelican-subject select { align-items: center; justify-content: space-between; gap: 8px; }
+  .pelican-subject select::picker-icon {
+    content: "";
+    width: 7px;
+    height: 7px;
+    margin-inline-end: 2px;
+    border: solid var(--ink-2);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .pelican-subject select:open { border-color: var(--blue); }
+  .pelican-subject select:open::picker-icon { transform: translateY(2px) rotate(225deg); }
+  .pelican-subject select::picker(select) {
+    margin-block: 5px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 8px 24px rgba(25, 45, 85, .14);
+  }
+  .pelican-subject option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 36px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    font-weight: 400;
+    cursor: pointer;
+  }
+  .pelican-subject option:hover { background: var(--soft); }
+  .pelican-subject option:checked {
+    background: var(--blue-soft);
+    color: var(--blue-deep);
+    font-weight: 600;
+  }
+  .pelican-subject option::checkmark { order: 1; }
+  .pelican-subject option:focus-visible { outline: 1px solid var(--blue); outline-offset: -2px; }
+}
+@media (max-width: 480px) {
+  .pelican-subject select { min-height: 44px; }
+  .pelican-subject option { min-height: 44px; }
+}
+.pelican-prompt {
+  scroll-margin-top: calc(var(--header) + 12px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: clamp(16px, 2.4vw, 36px);
+  padding: clamp(14px, 1.8vw, 24px);
+  margin: 16px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+}
+.pelican-prompt-link { display: inline-block; color: var(--blue-deep); font-weight: 600; }
+.pelican-prompt [hidden] { display: none; }
+.pelican-prompt h2, .pelican-prompt h3 { margin: 0; color: var(--heading); }
+.pelican-prompt h2 { font-size: clamp(21px, 2vw, 27px); }
+.pelican-prompt h3 { font-size: 17px; }
+.pelican-intro, .pelican-caption { color: var(--ink-2); line-height: 1.65; }
+.pelican-intro { margin: 4px 0 10px; font-size: 14px; }
+.pelican-copy blockquote {
+  margin: 0 0 10px;
+  padding: 10px 13px;
+  border-inline-start: 3px solid var(--blue);
+  background: var(--tips);
+  border-radius: 0 10px 10px 0;
+  font-size: 15px;
+  line-height: 1.7;
+  user-select: text;
+}
+#pelican-copy-status { color: var(--ink-2); font-size: 13px; }
+.pelican-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: 8px; }
+.pelican-pair a { display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); text-decoration: none; }
+.pelican-pair a:hover, .pelican-pair a:focus-visible { border-color: var(--blue); color: var(--blue); }
+.pelican-pair img { display: block; width: 100%; height: auto; max-height: 148px; aspect-ratio: 16 / 9; object-fit: contain; background: var(--soft); }
+.pelican-pair a > span { display: flex; justify-content: space-between; align-items: center; gap: 3px; padding: 6px 9px; font-size: 14px; font-weight: 650; }
+.pelican-caption { margin: 6px 0 8px; font-size: 12px; }
+@media (max-width: 780px) {
+  .pelican-prompt { grid-template-columns: minmax(0,1fr); }
+}

@@ -54,6 +54,9 @@ const UI = {
       refresh: '<path d="M20 12a8 8 0 1 1-2.2-5.5"/><path d="M20 4.5V9h-4.5"/>',
       user: '<circle cx="12" cy="9" r="3.1"/><path d="M6.2 18.5a6 6 0 0 1 11.6 0"/>',
       chevron: '<path d="m7 10 5 5 5-5"/>',
+      server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.5M7 17h.5"/>',
+      sliders: '<path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/>',
+      plus: '<path d="M5 12h14M12 5v14"/>',
       back: '<path d="M15 6 9 12l6 6"/>',
       more: '<circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
       chart: '<path d="M5 19V5M5 19h14"/><path d="M9 15v-3M13 15V8M17 15v-5"/>',
@@ -134,30 +137,60 @@ const UI = {
       <div class="num">${shown}<small>/100</small></div>
     </div>`;
   },
-  veridropCard() {
-    return `<a class="hero-promo" href="https://www.veridrop.cn" target="_blank" rel="noopener noreferrer">
-      <img class="hero-promo-logo" src="assets/veridrop-icon.png" alt="">
-      <span class="hero-promo-copy">
-        <strong>维渡 AI</strong>
-        <em>AI 中转站排行 · 实测与价格对比</em>
-        <span class="hero-promo-foot"><span class="hero-promo-pills"><span>3436 家站点</span><span>4672 模型</span><span>在线实测</span></span><span class="hero-promo-go">veridrop.cn</span></span>
-      </span>
-    </a>`;
+  sponsorCard() {
+    return `<div class="hero-promo sponsor-slot" data-sponsor-slot="intro_card">${Ads.promotion("intro_card")}</div>`;
   },
-  veridropBanner() {
-    return `<a class="veridrop-banner" href="https://www.veridrop.cn" target="_blank" rel="noopener noreferrer">
-      <img src="assets/veridrop-icon.png" alt="">
-      <strong>维渡 AI</strong>
-      <span class="veridrop-banner-text">AI 中转站排行 · 实测与价格对比</span>
-      <span class="veridrop-banner-pills"><span>3436 家站点</span><span>4672 模型</span><span>在线实测</span></span>
-      <span class="veridrop-banner-go">veridrop.cn</span>
-    </a>`;
+  sponsorBanner() {
+    return `<div class="sponsor-banner sponsor-slot" data-sponsor-slot="intro_banner">${Ads.promotion("intro_banner")}</div>`;
+  },
+  apiMenu(profiles, quick = false) {
+    const id = quick ? "api-switch" : "api-profile";
+    const label = quick ? "切换中转站" : "已保存的接口";
+    const active = profiles.find(item => item.active);
+    const options = profiles.map(item => {
+      let host = "";
+      try { host = new URL(item.baseUrl).host; } catch (_) { /* Keep the original name. */ }
+      const detail = host && host !== item.name ? `<small>${UI.esc(host)}</small>` : "";
+      return `<button type="button" role="menuitemradio" tabindex="-1" aria-checked="${item.active}" data-api-value="${UI.esc(item.id)}">
+        ${UI.icon("server")}<span>${UI.esc(item.name)}${detail}</span>${UI.icon("mark")}
+      </button>`;
+    }).join("");
+    return `<div class="api-combo">
+      <button type="button" class="api-trigger" id="${id}" value="${UI.esc(active?.id)}" aria-haspopup="menu"
+        aria-controls="${id}-menu" aria-expanded="false" aria-label="${label} · ${UI.esc(active?.name)}" title="${label} · ${UI.esc(active?.name)}">
+        ${quick ? "" : UI.icon("server")}<span>${UI.esc(active?.name)}</span>${UI.icon("chevron")}
+      </button>
+      <div class="api-menu" id="${id}-menu" role="menu" aria-label="${label}" hidden>
+        ${options}
+        ${quick ? `<div role="separator"></div><button type="button" role="menuitem" tabindex="-1" data-action="open-api">${UI.icon("sliders")}管理接口…</button>` : ""}
+      </div>
+    </div>`;
+  },
+  apiControls() {
+    const profiles = Store.apiProfiles?.() || [];
+    const active = profiles.find(item => item.active);
+    const name = UI.esc(active?.name || "接口设置");
+    const multi = profiles.length > 1;
+    const settings = `<button class="api-btn" type="button" data-action="open-api" aria-label="接口设置" title="${active ? "接口设置 · " + name : name}">${UI.icon("sliders")}${multi ? "" : "<span>" + name + "</span>"}</button>`;
+    return settings + (multi ? UI.apiMenu(profiles, true) : "");
+  },
+  toggleApiMenu(trigger) {
+    const menu = trigger.nextElementSibling;
+    const opening = menu.hidden;
+    UI.closeFloaters();
+    if (!opening) return;
+    trigger.setAttribute("aria-expanded", "true");
+    menu.hidden = false;
+    const selected = menu.querySelector('[aria-checked="true"]') || menu.querySelector("button");
+    selected.focus({ preventScroll: true });
+    menu.scrollTop = selected.offsetTop - (menu.clientHeight - selected.offsetHeight) / 2;
   },
   shell(active, body, options = {}) {
     const nav = [
       ["home", "index.html", "首页"],
       ["detect", "detect.html", "模型检测页"],
       ["trace", "trace.html", "指纹检测"],
+      ["claude", "claude.html", "Claude 检测"],
       ["relay-public", "relays.html", "中转日报"],
       ["basic", "basic.html", "基础测试页"],
       ["candy", "candy.html", "糖果测试页"],
@@ -173,11 +206,6 @@ const UI = {
       if (/<div class="crumb">/.test(body)) body = body.replace(/(<div class="crumb">[\s\S]*?)(<\/div>)/, (_, crumb, end) => crumb + applyEntry + end);
       else body = body.replace(/<h1\b[^>]*>[\s\S]*?<\/h1>/, heading => `<div class="relay-heading-row">${heading}${applyEntry}</div>`);
     }
-    const cfg = Store.api();
-    let apiLabel = "接口设置";
-    if (cfg.baseUrl && cfg.apiKey) {
-      try { apiLabel = new URL(cfg.baseUrl).host; } catch (err) { apiLabel = "已配置接口"; }
-    }
     const dark = document.documentElement.getAttribute("data-theme") === "dark";
     const themeLabel = dark ? "切换浅色" : "切换深色";
     const marks = `<div class="marks">
@@ -189,12 +217,11 @@ const UI = {
         <svg class="ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
       </a>
     </div>`;
-    const promo = options.promo === false || body.indexOf("hero-promo") >= 0 || body.indexOf("veridrop-banner") >= 0 ? "" : `<div class="page-promo">${UI.veridropCard()}</div>`;
+    const promo = options.promo === false || body.indexOf("hero-promo") >= 0 || body.indexOf("sponsor-banner") >= 0 ? "" : `<div class="page-promo">${UI.sponsorCard()}</div>`;
     const content = promo && /^\s*<div class="page-head(?:\s|")/.test(body)
       ? `<div class="page-intro-layout">${promo}${body}</div>`
       : promo + body;
-    const relay = `<a class="api-btn relay-nav" href="https://www.veridrop.cn" target="_blank" rel="noopener noreferrer" title="API中转导航">${UI.icon("out")}<span>中转导航</span></a>`;
-    const account = `${marks}${relay}<button class="api-btn" type="button" data-action="open-api" title="${UI.esc(apiLabel)}">${UI.icon("info")}<span>${UI.esc(apiLabel)}</span></button>`;
+    const account = `${marks}<a class="api-btn member-entry" href="points.html" aria-label="积分兑奖" title="积分兑奖">${UI.icon("user")}<span>积分兑奖</span></a><div id="api-controls">${UI.apiControls()}</div>`;
     return `<header class="topbar">
       <div class="container topbar-inner">
         <a class="brand" href="index.html"><img class="logo" src="assets/favicon-32.png" width="32" height="32" alt=""><span>大模型降智检测</span></a>
@@ -218,12 +245,12 @@ const UI = {
     if (!/^[a-z0-9_.\-]+\.html([?#].*)?$/i.test(text)) return "index.html";
     return text;
   },
-  select(id, value, options) {
+  select(id, value, options, formatLabel = UI.esc) {
     const current = options.find((item) => item.value === value) || options[0];
-    const menu = options.map((item) => `<button type="button" data-action="pick" data-select="${UI.esc(id)}" data-value="${UI.esc(item.value)}" class="${item.value === current.value ? "active" : ""}">${item.icon || ""}${UI.esc(item.label)}</button>`).join("");
+    const menu = options.map((item) => `<button type="button" data-action="pick" data-select="${UI.esc(id)}" data-value="${UI.esc(item.value)}" class="${item.value === current.value ? "active" : ""}">${item.icon || ""}${formatLabel(item.label, item.value)}</button>`).join("");
     return `<div class="select" data-select-wrap="${UI.esc(id)}">
       <button type="button" class="select-btn" data-action="toggle-select" data-select="${UI.esc(id)}">
-        <span class="select-label">${current.icon || ""}${UI.esc(current.label)}</span>
+        <span class="select-label">${current.icon || ""}${formatLabel(current.label, current.value)}</span>
         ${UI.icon("chevron")}
       </button>
       <div class="select-menu"><input class="select-filter" placeholder="搜索模型或 ID" aria-label="搜索模型">${menu}</div>
@@ -287,6 +314,10 @@ const UI = {
     document.body.appendChild(mask);
   },
   closeFloaters() {
+    document.querySelectorAll('.api-trigger[aria-expanded="true"]').forEach(trigger => {
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.nextElementSibling.hidden = true;
+    });
     document.querySelectorAll(".select.open").forEach((node) => node.classList.remove("open"));
     document.querySelectorAll(".menu-pop").forEach((node) => node.remove());
   },
@@ -311,6 +342,19 @@ const UI = {
     });
     document.addEventListener("click", (event) => {
       document.querySelectorAll(".nav-group[open]").forEach((group) => { if (!group.contains(event.target)) group.open = false; });
+      const trigger = event.target.closest(".api-trigger");
+      if (trigger) return UI.toggleApiMenu(trigger);
+      const choice = event.target.closest("[data-api-value]");
+      if (choice) {
+        const picker = choice.closest(".api-combo").querySelector(".api-trigger");
+        UI.closeFloaters();
+        picker.focus({ preventScroll: true });
+        if (picker.value !== choice.dataset.apiValue) {
+          picker.value = choice.dataset.apiValue;
+          picker.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        return;
+      }
       const actionEl = event.target.closest("[data-action]");
       if (!actionEl) {
         if (!event.target.closest(".select") && !event.target.closest(".menu-pop")) UI.closeFloaters();
@@ -319,6 +363,9 @@ const UI = {
       const action = actionEl.dataset.action;
       if (action !== "toggle-select" && action !== "pick" && action !== "more" && action !== "user-menu") UI.closeFloaters();
       if (Actions[action]) Actions[action](actionEl, event);
+    });
+    document.addEventListener("change", (event) => {
+      if (event.target.id === "api-switch") Actions["switch-api"](event.target);
     });
     document.addEventListener("input", (event) => {
       const input = event.target.closest(".select-filter");
@@ -330,6 +377,29 @@ const UI = {
       });
     });
     document.addEventListener("keydown", (event) => {
+      const combo = event.target.closest(".api-combo");
+      if (combo) {
+        const trigger = combo.querySelector(".api-trigger");
+        const menu = combo.querySelector(".api-menu");
+        if (menu.hidden && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+          event.preventDefault();
+          return UI.toggleApiMenu(trigger);
+        }
+        if (!menu.hidden && ["Escape", "Tab"].includes(event.key)) {
+          if (event.key === "Escape") event.preventDefault();
+          UI.closeFloaters();
+          trigger.focus({ preventScroll: true });
+          return;
+        }
+        if (!menu.hidden && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+          event.preventDefault();
+          const buttons = Array.from(menu.querySelectorAll("button"));
+          const index = buttons.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1);
+          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + buttons.length) % buttons.length;
+          buttons[next].focus();
+          return;
+        }
+      }
       if (event.key === "Escape") {
         document.querySelectorAll(".nav-group[open]").forEach((group) => { group.open = false; group.querySelector("summary").focus(); });
         UI.closeFloaters();

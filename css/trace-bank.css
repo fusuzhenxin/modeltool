@@ -1,0 +1,133 @@
+/* Reference-bank disclosure on the fingerprint page. */
+.trace-bank-card.panel {
+  padding:0;
+  margin:16px 0 24px;
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--card);
+  box-shadow:0 4px 18px rgba(32,55,100,.025);
+}
+.trace-bank-card > summary {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-height:76px;
+  padding:16px 20px;
+  border-radius:inherit;
+  color:var(--ink);
+  cursor:pointer;
+  list-style:none;
+  transition:background .16s ease;
+}
+.trace-bank-card > summary::-webkit-details-marker { display:none; }
+.trace-bank-card > summary::marker { content:""; }
+.trace-bank-card > summary:hover { background:var(--soft); }
+.trace-bank-card > summary:focus-visible {
+  outline:2px solid var(--blue);
+  outline-offset:3px;
+}
+.trace-bank-icon {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:40px;
+  height:40px;
+  border:1px solid var(--blue-line);
+  border-radius:11px;
+  background:var(--blue-soft);
+  color:var(--blue);
+}
+.trace-bank-icon .ico { width:21px; height:21px; }
+.trace-bank-heading { min-width:0; font-size:14px; font-weight:600; line-height:1.55; }
+.trace-bank-total {
+  flex:none;
+  margin-left:auto;
+  padding:5px 10px;
+  border-radius:7px;
+  background:var(--soft);
+  color:var(--ink-2);
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.trace-bank-toggle { display:flex; flex:none; color:var(--muted); transition:transform .18s ease; }
+.trace-bank-toggle .ico { width:18px; height:18px; }
+.trace-bank-card[open] > summary { border-radius:14px 14px 0 0; }
+.trace-bank-card[open] .trace-bank-toggle { transform:rotate(180deg); }
+.trace-bank-body { padding:20px; border-top:1px solid var(--line); }
+.trace-bank-source {
+  margin:0;
+  padding:14px 16px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--soft);
+  color:var(--ink-2);
+  font-size:13px;
+  line-height:1.9;
+  overflow-wrap:anywhere;
+}
+.trace-bank-source a { font-weight:500; text-underline-offset:3px; }
+.trace-bank-models {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+  max-height:352px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:var(--blue-line) transparent;
+  margin:18px 0;
+  padding:2px 6px 2px 2px;
+}
+.trace-bank-models:focus-visible { outline:2px solid var(--blue); outline-offset:3px; border-radius:5px; }
+.trace-bank-model {
+  display:flex;
+  align-items:center;
+  min-width:0;
+  padding:9px 12px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--card);
+  color:var(--ink-2);
+  font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;
+  overflow-wrap:anywhere;
+}
+.trace-new-badge {
+  display:inline-block;
+  flex:none;
+  margin-inline-start:0.25em;
+  padding:1px 5px;
+  border-radius:4px;
+  background:var(--blue-soft);
+  color:var(--blue-deep);
+  font:700 10px/1.5 system-ui,sans-serif;
+  letter-spacing:0.04em;
+  vertical-align:middle;
+}
+.trace-bank-divider { display:none; }
+.trace-bank-body .trace-bank-limits.note {
+  margin:0;
+  padding:14px 16px;
+  border-radius:10px;
+  color:var(--note-ink);
+  font-size:12px;
+  line-height:1.9;
+}
+@media(max-width:1100px) {
+  .trace-bank-models { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media(max-width:700px) {
+  .trace-bank-card > summary { gap:10px; min-height:72px; padding:14px 16px; }
+  .trace-bank-icon { width:36px; height:36px; border-radius:10px; }
+  .trace-bank-heading { font-size:13px; }
+  .trace-bank-total { display:none; }
+  .trace-bank-toggle { margin-left:auto; }
+  .trace-bank-body { padding:16px; }
+  .trace-bank-models { grid-template-columns:repeat(2,minmax(0,1fr)); max-height:336px; }
+}
+@media(max-width:420px) {
+  .trace-bank-models { grid-template-columns:minmax(0,1fr); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .trace-bank-card > summary,.trace-bank-toggle { transition:none; }
+}

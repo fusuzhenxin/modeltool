@@ -15,6 +15,11 @@ def install(con):
         CREATE INDEX IF NOT EXISTS report_summaries_updated ON report_summaries(updated DESC);
         CREATE INDEX IF NOT EXISTS report_summaries_model ON report_summaries(model, observed);
     """)
+    from .public_report_feed import PUBLISHED, REPORT_DAY, REPORT_TIME, STATION_ID
+    con.execute(f"""CREATE INDEX IF NOT EXISTS report_summaries_public_time
+        ON report_summaries({REPORT_TIME} DESC, updated DESC, id DESC) WHERE {PUBLISHED}""")
+    con.execute(f"""CREATE INDEX IF NOT EXISTS report_summaries_public_days
+        ON report_summaries({STATION_ID}, {REPORT_DAY}) WHERE {PUBLISHED}""")
     paths = ",".join("'" + p + "'" for p in SUMMARY_PATHS)
     def select(source):
         return f"""SELECT e.id,json_remove(e.data,{paths}),{TRACE_SQL},
@@ -28,7 +33,7 @@ def install(con):
     for name in ("insert", "update"):
         trigger = con.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
                               ("report_summaries_" + name,)).fetchone()
-        if trigger and "reference_only" not in trigger[0]:
+        if trigger and "'projection_version',3" not in trigger[0]:
             con.execute("DROP TRIGGER report_summaries_" + name)
     for event, name in (("INSERT", "insert"), ("UPDATE OF data,updated", "update")):
         con.execute(f"""CREATE TRIGGER IF NOT EXISTS report_summaries_{name}
@@ -42,3 +47,7 @@ def install(con):
     # Existing installations are populated once. Later starts only check indexed IDs.
     con.execute("INSERT INTO report_summaries " + select("entities e") +
                 " AND NOT EXISTS (SELECT 1 FROM report_summaries s WHERE s.id=e.id)")
+    # Upgrade only the lightweight trace projection; never rewrite original reports.
+    con.execute("UPDATE report_summaries SET trace_summary=(SELECT " + TRACE_SQL +
+                " FROM entities e WHERE e.kind='reports' AND e.id=report_summaries.id)"
+                " WHERE trace_summary IS NOT NULL AND COALESCE(json_extract(trace_summary,'$.projection_version'),0)<3")

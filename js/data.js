@@ -37,6 +37,7 @@ const DATA = {
   },
   models: [
     { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", short: "G", color: "#0d8a68" },
+    { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", short: "G", color: "#0d8a68" },
     { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", short: "G", color: "#0f9d78" },
     { id: "gpt-6-astra", name: "GPT-6 Astra", short: "G", color: "#0d8a68" },
     { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", short: "G", color: "#0f9d78" },
@@ -144,9 +145,33 @@ const DATA = {
     { id: "llama-4-scout", name: "Llama 4 Scout", short: "L", color: "#9ca3af" },
     { id: "llama-3.3-70b", name: "Llama 3.3 70B", short: "L", color: "#4b5563" },
     { id: "llama-3.1-8b-instruct", name: "Llama 3.1 8B Instruct", short: "L", color: "#4b5563" },
+    { id: "muse-ember-1.1", name: "Muse Ember 1.1", short: "M", color: "#64748b" },
     { id: "mistral-large-latest", name: "Mistral Large", short: "Mi", color: "#f59e0b" },
     { id: "mistral-small-latest", name: "Mistral Small", short: "Mi", color: "#fbbf24" },
     { id: "mistral-small-3.2-24b-instruct", name: "Mistral Small 3.2 24B Instruct", short: "Mi", color: "#f59e0b" }
+  ],
+  cyclingSubjects: [
+    {
+      id: "penguin-tandem", title: "两只企鹅骑双人自行车",
+      summary: "观察两只企鹅的四只脚如何跟着前后两组踏板转动。",
+      task: "画两只企鹅沿海岸小路骑一辆双人自行车的循环动画，采用稍微偏侧面的视角，让前后两个鞍座、两组曲柄与两只车轮清晰可辨。前面的企鹅掌方向，后面的企鹅握前座后方的扶手。每只企鹅的双脚踩住自己那组相差半圈的踏板，两组曲柄同步转动。背景轻轻向后移动，留出足够空间看完整辆车。",
+      check: "同一车架有两个鞍座和两个轮子；每只企鹅的脚始终贴着自己那组踏板。",
+      href: "work.html?id=penguin-tandem"
+    },
+    {
+      id: "squirrel-highwheel", title: "松鼠骑高轮自行车",
+      summary: "从侧面观察高轮自行车的大前轮、小后轮和前轴踏板。",
+      task: "做一幅侧视的松鼠骑老式高轮自行车的循环动画。松鼠坐在大前轮上方，蓬松的尾巴向后翘，双爪握住车把。前轮直径约为后轮的三倍，双脚踩在直接安装于前轮轴的两个踏板上，踏板与前轮同步转一圈。两轮沿同一条林间小路滚动，相同距离内小轮转得更快，地面连续经过。",
+      check: "踏板绕大前轮的轴转；两个轮子同时接地；小后轮的转速更快。",
+      href: "work.html?id=squirrel-highwheel"
+    },
+    {
+      id: "elephant-tricycle", title: "小象骑三轮车浇花",
+      summary: "一边蹬车一边喷水，看车轮、脚踏和水流能否配合。",
+      task: "画小象骑三轮车经过花圃并用鼻子浇花的循环动画。采用略带侧面的三分之四视角，可辨认一个前轮和两个后轮。小象前肢掌车把、后脚交替蹬踏；当一盆花接近时，鼻尖朝向它，水滴从鼻尖沿弧线落到花盆里，再收起水流骑向下一盆。花盆随场景移动，整辆车在画面内，提供暂停和继续。",
+      check: "三轮布局能辨认；蹬车和喷水可以同时进行；暂停时能沿水滴找到鼻尖和花盆。",
+      href: "work.html?id=elephant-tricycle"
+    }
   ],
   pelicanModes: [
     {

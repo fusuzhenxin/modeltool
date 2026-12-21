@@ -2,7 +2,7 @@
 const RelayDirectory = {
   categories: [
     { id: "degraded", title: "出现降智信号", tone: "purple", hint: "至少一份能力测试出现异常信号" },
-    { id: "mismatch", title: "疑似模型不符", tone: "warn", hint: "指纹初筛出现不一致线索，需复测" },
+    { id: "mismatch", title: "指纹更接近其他型号", tone: "warn", hint: "指纹初筛出现不一致线索，需复测" },
     { id: "compatibility", title: "接口功能异常", tone: "bad", hint: "至少一份协议检查需核对，不等于换模" },
     { id: "consistent", title: "指纹相符", tone: "ok", hint: "已测指纹初筛相符，未测不代表正常" }
   ],
@@ -75,7 +75,7 @@ const RelayDirectory = {
     return `<div class="relay-station-profile">${RelayDirectory.stationMark({ domain: station, name })}<div class="relay-station-profile-meta"><div class="relay-station-title-row"><h1>${UI.esc(site?.name || name || station)}</h1>${RelayDirectory.stationVisit(site || { domain: station }, true)}</div><p class="relay-station-domain">${UI.esc(station)}</p></div></div>${RelayDirectory.stationIntro(site?.description)}<a class="relay-stability-entry" href="relays.html?view=stability&amp;station=${encodeURIComponent(station)}">查看该站近 7 天稳定性 →</a>`;
   },
   stationMark(group) {
-    const custom = typeof PublicData !== "undefined" && PublicData.live ? PublicData.stations.find((s) => s.domain === group.domain)?.logo : "";
+    const custom = typeof PublicData !== "undefined" && PublicData.live ? PublicData.stations.find((s) => s.domain === group.domain)?.logo || group.logo : "";
     if (custom) return `<img class="relay-station-logo relay-station-image" src="${UI.esc(custom)}" alt="" loading="lazy">`;
     const brands = {
       "api.clearstream.example": ["#168f8b", '<path d="M4 8c3-4 5 4 8 0s5 4 8 0M4 13c3-4 5 4 8 0s5 4 8 0M4 18c3-4 5 4 8 0s5 4 8 0"/>'],
@@ -107,7 +107,7 @@ const RelayDirectory = {
       // 接口功能和模型身份独立汇总。
       if (group.level === "ok" && group.reports.some((row) => ReportQuality.protocolTested(row) && row.level !== "ok")) group.level = "unknown";
       const identities = group.reports.map(row => ReportQuality.identity(row).status);
-      group.identity_status = identities.includes("mismatch") ? "mismatch" : identities.includes("inconclusive") ? "inconclusive" : identities.includes("consistent") ? "consistent" : "untested";
+      group.identity_status = identities.includes("mismatch") ? "mismatch" : identities.includes("inconclusive") ? "inconclusive" : identities.includes("related") ? "related" : identities.includes("consistent") ? "consistent" : "untested";
       group.degraded = group.reports.some((row) => row.ability?.level === "degraded");
       group.abilityCount = group.reports.filter((row) => typeof row.ability?.score === "number").length;
       return group;
@@ -120,7 +120,7 @@ const RelayDirectory = {
   },
   identityBadge(item) {
     const identity = item.identity_status ? { status: item.identity_status, label: ReportQuality.identityLabels[item.identity_status] } : ReportQuality.identity(item);
-    return `<span class="badge ${identity.status === "mismatch" ? "warn" : identity.status === "consistent" ? "ok" : ""}" title="${UI.esc(ReportQuality.identityNote)}">模型指纹 · ${UI.esc(identity.label || "未测指纹")}</span>`;
+    return `<span class="badge ${ReportQuality.identityColor(identity)}" title="${UI.esc(identity.explanation || ReportQuality.identityNote)}">模型指纹 · ${UI.esc(identity.label || "未测指纹")}</span>`;
   },
   abilityBadge(item) {
     const ability = item.ability;
@@ -135,23 +135,26 @@ const RelayDirectory = {
   datePicker(date, station = "") {
     return `<form class="relay-date-form" action="relays.html" method="get">${station ? `<input type="hidden" name="station" value="${UI.esc(station)}">` : ""}<label for="relay-date">报告日期<input id="relay-date" type="date" name="date" value="${UI.esc(date)}" required></label><button class="btn btn-primary" type="submit">查看</button><a class="btn btn-ghost" href="${RelayDirectory.url({ station, date: RelayDirectory.today() })}">今天</a></form>`;
   },
-  dateLinks(rows, date, station = "") {
-    const dates = [...new Set(rows.map(RelayDirectory.day).filter(Boolean))].sort().reverse();
+  dateLinks(rows, date, station = "", days = null) {
+    const dates = days || [...new Set(rows.map(RelayDirectory.day).filter(Boolean))].sort().reverse();
     return `<nav class="relay-date-links" aria-label="有报告的日期"><span>已有报告：</span>${dates.map((day) => `<a ${day === date ? 'aria-current="date"' : ""} href="${RelayDirectory.url({ date: day, station })}">${day}</a>`).join("") || "暂无"}</nav>`;
   },
-  chart(groups, date, compact = false) {
+  chart(groups, date, compact = false, summary = null) {
     return `<div class="relay-bars" aria-label="${UI.esc(date)} 按站点去重的分类统计">${RelayDirectory.categories.map((category) => {
       const stations = groups.filter((group) => RelayDirectory.matches(group, category.id));
+      const count = summary?.counts[category.id] ?? stations.length;
+      const total = summary?.station_count ?? groups.length;
       const href = RelayDirectory.url({ date, category: category.id }, "#relay-stations");
-      return `<div class="relay-bar-row tone-${category.tone}"><a class="relay-bar-label" href="${href}">${category.title}<b>${stations.length}<small> 家</small></b></a><a class="relay-bar-track" href="${href}" aria-label="${category.title}：${stations.length} 家，查看站点"><span style="width:${groups.length ? stations.length / groups.length * 100 : 0}%"></span></a>${compact ? "" : `<div class="relay-bar-stations">${stations.map((group) => `<a href="${RelayDirectory.url({ date, station: group.domain })}">${UI.esc(group.name)}</a>`).join("") || `<span>暂无站点</span>`}</div>`}</div>`;
+      return `<div class="relay-bar-row tone-${category.tone}"><a class="relay-bar-label" href="${href}">${category.title}<b>${count}<small> 家</small></b></a><a class="relay-bar-track" href="${href}" aria-label="${category.title}：${count} 家，查看站点"><span style="width:${total ? count / total * 100 : 0}%"></span></a>${compact ? "" : `<div class="relay-bar-stations">${stations.map((group) => `<a href="${RelayDirectory.url({ date, station: group.domain })}">${UI.esc(group.name)}</a>`).join("") || `<span>暂无站点</span>`}</div>`}</div>`;
     }).join("")}</div>`;
   },
   overview() {
-    const date = RelayDirectory.today();
-    const rows = RelayDirectory.rows().filter((row) => RelayDirectory.day(row) === date);
+    const summary = typeof PublicData === "undefined" ? null : PublicData.homeOverview;
+    const date = summary?.date || RelayDirectory.today();
+    const rows = summary ? [] : RelayDirectory.rows().filter((row) => RelayDirectory.day(row) === date);
     const groups = RelayDirectory.group(rows);
-    const latest = groups.slice().sort(RelayDirectory.compareStations).slice(0, 3).map((group) => group.reports[0]);
-    return `<section class="panel home-watch" aria-labelledby="home-watch-title"><div class="home-watch-head"><div><h2 id="home-watch-title">中转观察</h2><p>${date}<span>·</span>${groups.length} 家中转站<span>·</span>${rows.length} 份报告${rows.some((row) => row.demo) ? '<span class="home-watch-demo">演示数据</span>' : ""}</p></div><a href="relays.html">完整日报 ${UI.icon("arrow")}</a></div><div class="home-watch-stats">${RelayDirectory.chart(groups, date, true)}</div><div class="home-watch-report-head"><h3>各站最新报告</h3><a href="${RelayDirectory.stationsUrl({ date })}">查看更多中转站 →</a></div><div class="home-watch-reports">${latest.map((row) => `<a class="home-watch-report" href="${RelayDirectory.url({ id: row.id })}"><div class="home-watch-report-top"><span class="home-watch-station">${RelayDirectory.stationMark({ domain: RelayDirectory.domain(row), name: row.stationName })}<strong>${UI.esc(row.stationName || RelayDirectory.domain(row))}</strong></span>${RelayDirectory.badge(ReportQuality.protocolLevel(row))}${RelayDirectory.identityBadge(row)}</div><span class="home-watch-domain">${UI.esc(RelayDirectory.domain(row))}</span><div class="home-watch-report-bottom"><span>${UI.esc(row.model)}</span><span>${row.score == null ? "查看报告" : UI.esc(row.score) + " 分"} ${UI.icon("arrow")}</span></div></a>`).join("") || '<p class="home-watch-empty">今天还没有公开报告，<a href="relays.html">查看历史日报</a>。</p>'}</div><p class="home-watch-note">按站点去重 · 能力、指纹与功能分别统计 · 未测不代表正常</p></section>`;
+    const latest = summary?.latest || groups.slice().sort(RelayDirectory.compareStations).slice(0, 3).map((group) => group.reports[0]);
+    return `<section class="panel home-watch" aria-labelledby="home-watch-title"><div class="home-watch-head"><div><h2 id="home-watch-title">中转观察</h2><p>${date}<span>·</span>${summary?.station_count ?? groups.length} 家中转站<span>·</span>${summary?.report_count ?? rows.length} 份报告${(summary?.demo ?? rows.some((row) => row.demo)) ? '<span class="home-watch-demo">演示数据</span>' : ""}</p></div><a href="relays.html">完整日报 ${UI.icon("arrow")}</a></div><div class="home-watch-stats">${RelayDirectory.chart(groups, date, true, summary)}</div><div class="home-watch-report-head"><h3>各站最新报告</h3><a href="${RelayDirectory.stationsUrl({ date })}">查看更多中转站 →</a></div><div class="home-watch-reports">${latest.map((row) => `<a class="home-watch-report" href="${RelayDirectory.url({ id: row.id })}"><div class="home-watch-report-top"><span class="home-watch-station">${RelayDirectory.stationMark({ domain: RelayDirectory.domain(row), name: row.stationName, logo: row.logo })}<strong>${UI.esc(row.stationName || RelayDirectory.domain(row))}</strong></span>${RelayDirectory.badge(ReportQuality.protocolLevel(row))}${RelayDirectory.identityBadge(row)}</div><span class="home-watch-domain">${UI.esc(RelayDirectory.domain(row))}</span><div class="home-watch-report-bottom"><span>${UI.esc(row.model)}</span><span>${row.score == null ? "查看报告" : UI.esc(row.score) + " 分"} ${UI.icon("arrow")}</span></div></a>`).join("") || '<p class="home-watch-empty">今天还没有公开报告，<a href="relays.html">查看历史日报</a>。</p>'}</div><p class="home-watch-note">按站点去重 · 能力、指纹与功能分别统计 · 未测不代表正常</p></section>`;
   },
   table(rows, date, showStation = true) {
     if (!rows.length) return `<div class="empty"><h3>这一天还没有公开报告</h3><p>可以选择上方已有报告的日期，或自行检测。</p></div>`;
@@ -159,13 +162,13 @@ const RelayDirectory = {
   },
   trafficAttrs(group, placement) {
     if (typeof PublicData === "undefined" || !PublicData.live) return "";
-    if (group.reports?.length && group.reports.every(report => report.demo)) return "";
+    if (group.allDemo ?? (group.reports?.length && group.reports.every(report => report.demo))) return "";
     const site = PublicData.stations.find(s => s.domain === RelayDirectory.domain(group));
     return site?.id ? `data-relay-id="${UI.esc(site.id)}" data-relay-placement="${placement}"` : "";
   },
   stationCard(group, date, placement = "daily_card") {
     const all = RelayDirectory.rows().filter((row) => RelayDirectory.domain(row) === group.domain);
-    return `<article class="panel relay-station-card" ${RelayDirectory.trafficAttrs(group, placement)}><div class="relay-station-heading"><div class="relay-station-identity">${RelayDirectory.stationMark(group)}<div><h3><a data-relay-click="profile" href="${RelayDirectory.url({ station: group.domain, date })}">${UI.esc(group.name)}</a></h3><span class="relay-station-domain">${UI.esc(group.domain)}</span></div></div>${group.reports.some((row) => row.demo) ? `<span class="demo-tag">演示数据</span>` : ""}</div><div class="relay-station-badges">${RelayDirectory.badge(group.level)}${RelayDirectory.identityBadge(group)}${group.degraded ? `<span class="badge ability-degraded">出现降智信号</span>` : `<span class="badge">${group.abilityCount ? "已测能力 " + group.abilityCount + " 份" : "未测能力"}</span>`}</div><p class="relay-muted">当日 ${group.reports.length} 份 · 历史 ${all.length} 份 · 当日已测 ${new Set(group.reports.map((row) => row.model)).size} 个模型</p><ul class="relay-station-reports">${group.reports.slice(0, 3).map((row) => `<li><a data-relay-click="report" href="${RelayDirectory.url({ id: row.id })}"><time>${UI.esc(row.time.slice(11))}</time><span>${UI.esc(row.model)}</span><span>${UI.esc(ReportQuality.title(row))}</span></a></li>`).join("")}</ul><div class="relay-station-links"><a class="relay-station-more" data-relay-click="profile" href="${RelayDirectory.url({ station: group.domain, date })}">查看该中转站的全部报告 →</a>${RelayDirectory.stationVisit(group)}</div></article>`;
+    return `<article class="panel relay-station-card" ${RelayDirectory.trafficAttrs(group, placement)}><div class="relay-station-heading"><div class="relay-station-identity">${RelayDirectory.stationMark(group)}<div><h3><a data-relay-click="profile" href="${RelayDirectory.url({ station: group.domain, date })}">${UI.esc(group.name)}</a></h3><span class="relay-station-domain">${UI.esc(group.domain)}</span></div></div>${(group.demo ?? group.reports.some((row) => row.demo)) ? `<span class="demo-tag">演示数据</span>` : ""}</div><div class="relay-station-badges">${RelayDirectory.badge(group.level)}${RelayDirectory.identityBadge(group)}${group.degraded ? `<span class="badge ability-degraded">出现降智信号</span>` : `<span class="badge">${group.abilityCount ? "已测能力 " + group.abilityCount + " 份" : "未测能力"}</span>`}</div><p class="relay-muted">当日 ${group.reportCount ?? group.reports.length} 份 · 历史 ${group.historyCount ?? all.length} 份 · 当日已测 ${group.modelCount ?? new Set(group.reports.map((row) => row.model)).size} 个模型</p><ul class="relay-station-reports">${group.reports.slice(0, 3).map((row) => `<li><a data-relay-click="report" href="${RelayDirectory.url({ id: row.id })}"><time>${UI.esc(row.time.slice(11))}</time><span>${UI.esc(row.model)}</span><span>${UI.esc(ReportQuality.title(row))}</span></a></li>`).join("")}</ul><div class="relay-station-links"><a class="relay-station-more" data-relay-click="profile" href="${RelayDirectory.url({ station: group.domain, date })}">查看该中转站的全部报告 →</a>${RelayDirectory.stationVisit(group)}</div></article>`;
   },
   stationsPage() {
     const query = new URLSearchParams(location.search);
@@ -232,6 +235,24 @@ const RelayDirectory = {
     };
     return UI.shell("relay-artworks", `<div class="page-head"><div class="crumb"><a href="relays.html">中转日报</a> / 中转站鹈鹕作品</div><h1>中转站鹈鹕骑车作品</h1><p>查看各中转站、模型在测试中生成的已公开作品，支持 SVG、2D 和 3D。</p></div><form class="panel relay-directory-form relay-artwork-filters" action="relays.html" method="get"><input type="hidden" name="view" value="artworks"><label class="relay-directory-search" for="artwork-search">搜索站点或模型<input class="text-input" id="artwork-search" type="search" name="q" maxlength="120" value="${UI.esc(search)}" placeholder="名称、完整域名或模型"></label><label for="artwork-date">报告日期（可选）<input class="text-input" id="artwork-date" type="date" name="date" value="${date}"></label><label for="artwork-mode">作品类型<select class="select-native" id="artwork-mode" name="mode"><option value="">全部类型</option>${Object.entries(modes).map(([key, name]) => `<option value="${key}" ${mode === key ? "selected" : ""}>${name}</option>`).join("")}</select></label><button class="btn btn-primary" type="submit">查找</button><a class="relay-directory-reset" href="relays.html?view=artworks">重置</a></form><p class="note">${date || "全部日期"} · ${rows.length} 件作品 · 每页 8 件。代码结构分不代表画面质量或模型身份；打开报告可生成海报和分享链接。</p>${RelayDirectory.demoNotice(rows)}<div class="relay-artwork-grid">${shown.map(card).join("") || '<div class="panel"><div class="panel-bd"><h2>暂无符合条件的公开作品</h2><p>试试其他条件。检测完成的作品经审核公开后会显示在这里。</p></div></div>'}</div>${pages > 1 ? `<nav class="relay-pagination" aria-label="作品列表分页">${page > 1 ? `<a href="${UI.esc(url(page - 1))}">← 上一页</a>` : ""}<span>${page} / ${pages}</span>${page < pages ? `<a href="${UI.esc(url(page + 1))}">下一页 →</a>` : ""}</nav>` : ""}`);
   },
+  reportPage(rows, query, feed) {
+    const pageSize = feed?.page_size || 15;
+    const total = feed?.total ?? rows.length;
+    const pages = feed?.pages || Math.max(1, Math.ceil(total / pageSize));
+    const requested = Number(query.get("page"));
+    const page = feed?.page || Math.min(pages, Number.isSafeInteger(requested) && requested > 0 ? requested : 1);
+    const pageRows = feed ? rows : rows.slice((page - 1) * pageSize, page * pageSize);
+    const url = (number) => RelayDirectory.url({
+      date: feed?.date || query.get("date"), station: query.get("station"), category: query.get("category"), page: number
+    }, "#daily-reports");
+    const links = [...new Set([1, page - 1, page, page + 1, pages].filter(n => n >= 1 && n <= pages))].sort((a, b) => a - b);
+    const controls = pages > 1 ? `<nav class="relay-pagination" aria-label="报告分页">
+      ${page > 1 ? `<a href="${UI.esc(url(page - 1))}">← 上一页</a>` : ""}
+      ${links.map((number, index) => `${index > 0 && number - links[index - 1] > 1 ? '<span class="relay-page-gap" aria-hidden="true">…</span>' : ""}<a href="${UI.esc(url(number))}" aria-label="第 ${number} 页"${number === page ? ' aria-current="page"' : ""}>${number}</a>`).join("")}
+      ${page < pages ? `<a href="${UI.esc(url(page + 1))}">下一页 →</a>` : ""}
+    </nav>` : "";
+    return { total, rows: pageRows, controls };
+  },
   page() {
     if (new URLSearchParams(location.search).get("view") === "stability" && typeof RelayStability !== "undefined") return RelayStability.page();
     if (typeof PublicData !== "undefined" && PublicData.failed) return UI.shell("relay-public", '<div class="page-head" role="status"><h1>公开记录暂时无法加载</h1><p>连接暂时中断，无法确认这份记录的状态。请重新加载。</p><button class="btn btn-primary" type="button" onclick="location.reload()">重新加载</button></div>');
@@ -242,25 +263,31 @@ const RelayDirectory = {
       const report = all.find((row) => row.id === query.get("id"));
       return report ? relayPublicDetail(report) : UI.shell("relay-public", `<div class="page-head"><h1>没有找到这份公开记录</h1><a href="relays.html">返回检测日报</a></div>`);
     }
-    const date = RelayDirectory.validDay(query.get("date")) ? query.get("date") : RelayDirectory.today();
+    const feed = typeof PublicData === "undefined" ? null : PublicData.dailyReports;
+    const date = feed?.date || (RelayDirectory.validDay(query.get("date")) ? query.get("date") : RelayDirectory.today());
     const station = (query.get("station") || "").trim().toLowerCase();
-    if (station) return RelayDirectory.stationPage(all, station, date);
-    const rows = all.filter((row) => RelayDirectory.day(row) === date);
-    const groups = RelayDirectory.group(rows);
+    if (station) return RelayDirectory.stationPage(all, station, date, query, feed);
+    const rows = feed ? all : all.filter((row) => RelayDirectory.day(row) === date);
+    const groups = feed?.groups || RelayDirectory.group(rows);
+    const reportPage = RelayDirectory.reportPage(rows, query, feed);
     const category = RelayDirectory.category(query.get("category"));
     const visible = category ? groups.filter((group) => RelayDirectory.matches(group, category.id)) : groups;
     const preview = visible.slice().sort(RelayDirectory.compareStations).slice(0, 3);
-    const abilityReports = rows.filter((row) => typeof row.ability?.score === "number").length;
-    return UI.shell("relay-public", `<div class="page-head"><div class="crumb"><a href="index.html">首页</a> / 中转检测日报</div><h1>${date === RelayDirectory.today() ? "今天，哪些中转站出现了异常？" : date + " 中转检测日报"}</h1><p>先看当天统计，再按中转站查看模型与每一次报告。</p><a class="relay-stability-entry" href="relays.html?view=stability">查看近 7 天稳定性观察 →</a></div>${RelayDirectory.demoNotice(all)}<section class="panel relay-day-toolbar"><div><strong>${UI.esc(date)}</strong><span>${groups.length} 家中转站 · ${rows.length} 份报告 · ${abilityReports} 份含能力测试</span></div>${RelayDirectory.datePicker(date)}</section>${RelayDirectory.dateLinks(all, date)}<article class="panel relay-day-chart"><div class="panel-hd"><h2>当天站点分布</h2><a href="${RelayDirectory.url({ date }, "#daily-reports")}">当天全部 ${rows.length} 份报告 →</a></div><div class="panel-bd">${RelayDirectory.chart(groups, date)}<p class="note">每家中转站在每个类别只计 1 次；模型身份只看指纹线索，协议异常单独统计，各分类可重叠。只统计本页已收录报告，未测不代表正常。</p></div></article><section id="relay-stations" class="relay-stations"><div class="section-intro"><h2>${category ? category.title + "的中转站" : "当天检测的中转站"} <span class="relay-muted">${visible.length} 家</span></h2><a class="relay-stations-more" href="${RelayDirectory.stationsUrl({ date, category: category?.id })}">查看更多中转站 <span aria-hidden="true">→</span></a></div><div class="relay-category-tabs"><a ${!category ? 'aria-current="page"' : ""} href="${RelayDirectory.url({ date }, "#relay-stations")}">全部</a>${RelayDirectory.categories.map((item) => `<a ${category?.id === item.id ? 'aria-current="page"' : ""} href="${RelayDirectory.url({ date, category: item.id }, "#relay-stations")}">${item.title}</a>`).join("")}</div><div class="relay-station-grid">${preview.map((group) => RelayDirectory.stationCard(group, date)).join("") || `<div class="empty">这一天没有符合该分类的中转站。</div>`}</div><p class="relay-preview-note">${visible.length > preview.length ? `这里展示 ${preview.length} 家，共 ${visible.length} 家可在完整列表查看。` : `已展示当天${category ? "该分类" : "已收录"}的全部 ${visible.length} 家中转站。`}</p></section><article id="daily-reports" class="panel relay-public relay-daily-reports"><div class="panel-hd"><h2>${UI.esc(date)} 全部报告</h2><span>${rows.length} 份 · 不受上方站点分类筛选影响</span></div>${RelayDirectory.table(rows, date)}</article><p class="note">接口功能、模型指纹与能力分别展示。单次结果不代表站点长期质量；模拟报告的分数和基线同样为演示数据。</p>`);
+    const abilityReports = feed ? groups.reduce((count, group) => count + group.abilityCount, 0) : rows.filter((row) => typeof row.ability?.score === "number").length;
+    return UI.shell("relay-public", `<div class="page-head"><div class="crumb"><a href="index.html">首页</a> / 中转检测日报</div><h1>${date === RelayDirectory.today() ? "今天，哪些中转站出现了异常？" : date + " 中转检测日报"}</h1><p>先看当天统计，再按中转站查看模型与每一次报告。</p><a class="relay-stability-entry" href="relays.html?view=stability">查看近 7 天稳定性观察 →</a></div>${RelayDirectory.demoNotice(feed ? groups : all)}<section class="panel relay-day-toolbar"><div><strong>${UI.esc(date)}</strong><span>${groups.length} 家中转站 · ${reportPage.total} 份报告 · ${abilityReports} 份含能力测试</span></div>${RelayDirectory.datePicker(date)}</section>${RelayDirectory.dateLinks(all, date, "", feed ? Object.keys(feed.days) : null)}<article class="panel relay-day-chart"><div class="panel-hd"><h2>当天站点分布</h2><a href="${RelayDirectory.url({ date }, "#daily-reports")}">当天全部 ${reportPage.total} 份报告 →</a></div><div class="panel-bd">${RelayDirectory.chart(groups, date)}<p class="note">每家中转站在每个类别只计 1 次；模型身份只看指纹线索，协议异常单独统计，各分类可重叠。只统计本页已收录报告，未测不代表正常。</p></div></article><section id="relay-stations" class="relay-stations"><div class="section-intro"><h2>${category ? category.title + "的中转站" : "当天检测的中转站"} <span class="relay-muted">${visible.length} 家</span></h2><a class="relay-stations-more" href="${RelayDirectory.stationsUrl({ date, category: category?.id })}">查看更多中转站 <span aria-hidden="true">→</span></a></div><div class="relay-category-tabs"><a ${!category ? 'aria-current="page"' : ""} href="${RelayDirectory.url({ date }, "#relay-stations")}">全部</a>${RelayDirectory.categories.map((item) => `<a ${category?.id === item.id ? 'aria-current="page"' : ""} href="${RelayDirectory.url({ date, category: item.id }, "#relay-stations")}">${item.title}</a>`).join("")}</div><div class="relay-station-grid">${preview.map((group) => RelayDirectory.stationCard(group, date)).join("") || `<div class="empty">这一天没有符合该分类的中转站。</div>`}</div><p class="relay-preview-note">${visible.length > preview.length ? `这里展示 ${preview.length} 家，共 ${visible.length} 家可在完整列表查看。` : `已展示当天${category ? "该分类" : "已收录"}的全部 ${visible.length} 家中转站。`}</p></section><article id="daily-reports" class="panel relay-public relay-daily-reports"><div class="panel-hd"><h2>${UI.esc(date)} 全部报告</h2><span>${reportPage.total} 份 · 每页 15 条 · 不受上方站点分类筛选影响</span></div>${RelayDirectory.table(reportPage.rows, date)}${reportPage.controls}</article><p class="note">接口功能、模型指纹与能力分别展示。单次结果不代表站点长期质量；模拟报告的分数和基线同样为演示数据。</p>`);
   },
-  stationPage(all, station, date) {
+  stationPage(all, station, date, query = new URLSearchParams(), feed = null) {
     const history = all.filter((row) => RelayDirectory.domain(row) === station);
     const site = typeof PublicData !== "undefined" && PublicData.live ? PublicData.stations.find((s) => s.domain === station) : null;
-    if (!history.length && site) return UI.shell("relay-public", `<div class="page-head"><div class="crumb"><a href="stations.html">中转站列表</a> / 站点档案</div>${RelayDirectory.stationProfile(station, site.name, site)}</div><section class="panel"><div class="panel-bd"><h2>还没有公开报告</h2><p>已登记模型：${site.models.map(UI.esc).join("、")}。未测不代表正常，检测报告经审核后会出现在这里。</p><a href="stations.html">返回中转站列表 →</a></div></section>`);
-    if (!history.length) return UI.shell("relay-public", `<div class="page-head"><h1>还没有这个中转站的公开报告</h1><a href="relays.html">返回检测日报</a></div>`);
+    const historyTotal = feed?.history_total ?? history.length;
+    if (!historyTotal && site) return UI.shell("relay-public", `<div class="page-head"><div class="crumb"><a href="stations.html">中转站列表</a> / 站点档案</div>${RelayDirectory.stationProfile(station, site.name, site)}</div><section class="panel"><div class="panel-bd"><h2>还没有公开报告</h2><p>已登记模型：${site.models.map(UI.esc).join("、")}。未测不代表正常，检测报告经审核后会出现在这里。</p><a href="stations.html">返回中转站列表 →</a></div></section>`);
+    if (!historyTotal) return UI.shell("relay-public", `<div class="page-head"><h1>还没有这个中转站的公开报告</h1><a href="relays.html">返回检测日报</a></div>`);
     const rows = history.filter((row) => RelayDirectory.day(row) === date);
-    const group = RelayDirectory.group(rows)[0];
-    const models = [...new Set(rows.map((row) => row.model))];
-    return UI.shell("relay-public", `<div class="page-head"><div class="crumb"><a href="${RelayDirectory.url({ date })}">中转检测日报</a> / 中转站档案</div>${RelayDirectory.stationProfile(station, history[0].stationName, site || history[0])}<p class="relay-station-report-note">同一中转站的不同模型、不同时间分别保留报告。</p></div>${RelayDirectory.demoNotice(history)}<section class="panel relay-day-toolbar"><div><strong>${UI.esc(date)} · ${rows.length} 份报告</strong><span>历史共 ${history.length} 份 · 当日 ${models.length} 个模型</span></div>${RelayDirectory.datePicker(date, station)}</section>${RelayDirectory.dateLinks(history, date, station)}${group ? `<div class="relay-station-badges">${RelayDirectory.badge(group.level)}${RelayDirectory.identityBadge(group)}${group.degraded ? `<span class="badge ability-degraded">出现降智信号</span>` : ""}<span class="relay-muted">当日汇总 · 能力测试 ${group.abilityCount}/${rows.length} 份</span></div>` : ""}<article class="panel relay-public relay-daily-reports"><div class="panel-hd"><h2>${UI.esc(date)} 该站全部报告</h2><a href="${RelayDirectory.url({ date }, "#daily-reports")}">查看这一天所有中转站的报告 →</a></div>${RelayDirectory.table(rows, date, false)}</article><section class="panel relay-station-history"><div class="panel-hd"><h2>历史报告按天查看</h2></div><div class="panel-bd relay-history-days">${[...new Set(history.map(RelayDirectory.day))].sort().reverse().map((day) => `<a href="${RelayDirectory.url({ station, date: day })}"><time>${day}</time><span>${history.filter((row) => RelayDirectory.day(row) === day).length} 份报告 →</span></a>`).join("")}</div></section>`);
+    const group = feed ? feed.groups[0] : RelayDirectory.group(rows)[0];
+    const modelCount = group?.modelCount ?? new Set(rows.map((row) => row.model)).size;
+    const reportPage = RelayDirectory.reportPage(rows, query, feed);
+    const days = feed ? Object.entries(feed.days) : [...new Set(history.map(RelayDirectory.day))].sort().reverse()
+      .map((day) => [day, history.filter((row) => RelayDirectory.day(row) === day).length]);
+    return UI.shell("relay-public", `<div class="page-head"><div class="crumb"><a href="${RelayDirectory.url({ date })}">中转检测日报</a> / 中转站档案</div>${RelayDirectory.stationProfile(station, history[0]?.stationName, site || history[0])}<p class="relay-station-report-note">同一中转站的不同模型、不同时间分别保留报告。</p></div>${RelayDirectory.demoNotice(feed ? feed.groups : history)}<section class="panel relay-day-toolbar"><div><strong>${UI.esc(date)} · ${reportPage.total} 份报告</strong><span>历史共 ${historyTotal} 份 · 当日 ${modelCount} 个模型</span></div>${RelayDirectory.datePicker(date, station)}</section>${RelayDirectory.dateLinks(history, date, station, days.map(([day]) => day))}${group ? `<div class="relay-station-badges">${RelayDirectory.badge(group.level)}${RelayDirectory.identityBadge(group)}${group.degraded ? `<span class="badge ability-degraded">出现降智信号</span>` : ""}<span class="relay-muted">当日汇总 · 能力测试 ${group.abilityCount}/${reportPage.total} 份</span></div>` : ""}<article class="panel relay-public relay-daily-reports"><div class="panel-hd"><h2>${UI.esc(date)} 该站全部报告</h2><a href="${RelayDirectory.url({ date }, "#daily-reports")}">查看这一天所有中转站的报告 →</a></div>${RelayDirectory.table(reportPage.rows, date, false)}${reportPage.controls}</article><section class="panel relay-station-history"><div class="panel-hd"><h2>历史报告按天查看</h2></div><div class="panel-bd relay-history-days">${days.map(([day, count]) => `<a href="${RelayDirectory.url({ station, date: day })}"><time>${day}</time><span>${count} 份报告 →</span></a>`).join("")}</div></section>`);
   }
 };

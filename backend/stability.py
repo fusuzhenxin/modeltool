@@ -243,7 +243,12 @@ def published_quality(db, sites, model, start, end):
             identity = fingerprint(json.loads(report["trace_summary"]) if report["trace_summary"] else None, model)
             if identity["status"] != "untested":
                 add_quality(quality["identity"], identity["status"], report["at"], report["id"],
-                            {"consistent": 0, "mismatch": 2}, {"mismatch"})
+                            {"consistent": 0, "related": 1, "mismatch": 2}, {"mismatch"})
+                bucket = quality["identity"]
+                bucket["related_reports"] = bucket.get("related_reports", 0) + (identity["status"] == "related")
+                bucket["consistent_reports"] = bucket.get("consistent_reports", 0) + (identity["status"] == "consistent")
+                if bucket["evidence"]["id"] == report["id"]:
+                    bucket.update({key: identity.get(key) for key in ('reason', 'explanation', 'label', 'claimed', 'prediction', 'prediction_name', 'probability', 'used_outputs')})
             config = configuration(report["job_config"] or "{}")
             # Never compare scores across different suites, conditions or selected tests.
             cohort = hashlib.sha256(json.dumps([report["test_kind"], report["suite"], report["conditions"],
@@ -253,7 +258,8 @@ def published_quality(db, sites, model, start, end):
                       "protocol": score(report["protocol_score"]) if tested else None,
                       "ability": score(report["ability_score"]) if report["ability_type"] == "object" else None,
                       "artwork": score(report["artwork_score"]), "passed": report["passed"], "attention": report["attention"],
-                      "identity": identity["status"],
+                      "identity": identity["status"], "identity_reason": identity["reason"],
+                      "identity_label": identity['label'], "identity_probability": identity.get('probability'),
                       "_job": report["job"]}
             quality["records"] = (quality["records"] + [record])[-32:]
             for kind in ("protocol", "ability"):

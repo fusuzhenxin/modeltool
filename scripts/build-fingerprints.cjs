@@ -3,6 +3,7 @@ const path = require('node:path');
 const esbuild = require(process.argv[2] ? path.resolve(process.argv[2]) : 'esbuild');
 for (const [entry, globalName, output] of [
   ['modeltrace/entry.js', 'ModelTraceCore', 'modeltrace-core.js'],
+  ['lm-detector/entry.ts', 'LMFingerprintCore', 'lm-fingerprint-core.js'],
   ['llm-fingerprint-detector/entry.ts', 'TokenFingerprintCore', 'token-fingerprint-core.js']
 ]) {
   esbuild.buildSync({

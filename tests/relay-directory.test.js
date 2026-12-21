@@ -29,6 +29,19 @@ function artworkData() {
   return { live: true, stations: [], reports };
 }
 
+test('日报聚合保留指纹相近状态，不归入指纹相符或疑似不符',()=>{
+  const item={id:'related',domain:'related.example',stationName:'近亲测试站',model:'gpt-6-astra',time:'2026-12-01 01:00',
+    identity:{status:'related',reason:'known_confusion',explanation:'指纹相近'}};
+  const {directory:d}=directory('',{live:true,stations:[],reports:[item]});
+  const groups=d.group([item]);
+  assert.equal(groups[0].identity_status,'related');
+  assert.equal(d.matches(groups[0],'consistent'),false);
+  assert.equal(d.matches(groups[0],'mismatch'),false);
+  const badge=d.identityBadge(groups[0]);
+  assert.match(badge,/指纹相近/);
+  assert.doesNotMatch(badge,/class="badge ok"|class="badge warn"/);
+});
+
 test("日报和完整列表的真实站点使用独立位置标记，演示卡片不采集", () => {
   const report = { id: "r", domain: "tracking.example", stationName: "真实站点", time: "2026-11-27 10:00", model: "m", level: "ok" };
   const { directory: d } = directory("", { live: true, stations: [{ id: "station-1", domain: "tracking.example", name: "真实站点", website_url: "https://tracking.example", models: [] }], reports: [report] });

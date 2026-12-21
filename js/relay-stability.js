@@ -227,12 +227,13 @@ const RelayStability = {
     const value = row.quality?.[kind] || { status: 'untested', reports: 0, flagged: 0, inconclusive: 0 };
     const states = kind === 'protocol'
       ? { ok: ['功能正常', 'good'], warn: ['部分功能异常', 'warn'], bad: ['多项异常', 'bad'], untested: ['未测接口功能', 'unobserved'] }
-      : kind === 'identity' ? { consistent: ['指纹相符', 'good'], mismatch: ['疑似模型不符', 'warn'], inconclusive: ['暂无法判断', 'unobserved'], untested: ['未测指纹', 'unobserved'] }
+      : kind === 'identity' ? { consistent: ['指纹相符', 'good'], mismatch: [ReportQuality.identityLabels.mismatch, 'warn'], related: [ReportQuality.identityLabels.related, 'related'], inconclusive: ['暂无法判断', 'unobserved'], untested: ['未测指纹', 'unobserved'] }
       : { normal: ['未见信号', 'good'], degraded: ['出现降智信号', 'uncertain'], untested: ['未测能力', 'unobserved'] };
     const [label, tone] = states[value.status] || ['结论不足', 'unobserved'];
-    return { ...value, label, tone };
+    return { ...value, label:kind==='identity'?ReportQuality.identityLabel(value):label, colorClass:kind==='identity'?ReportQuality.identityColor(value):'', tone };
   },
   qualityRisk(row) { return (row.quality?.identity?.status === 'mismatch' ? 120 : 0) + ({ bad: 120, warn: 80 }[row.quality?.protocol?.status] || 0) + (row.quality?.ability?.status === 'degraded' ? 100 : 0); },
+  fingerprintPercent(value) { return typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1?(value*100).toFixed(2)+'%':''; },
   score(value) { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? String(Math.round(value * 10) / 10) : '—'; },
   metrics(row) {
     const metric = (kind, label) => {
@@ -257,7 +258,7 @@ const RelayStability = {
     const reportCell = r => r ? `<a href="relays.html?id=${esc(encodeURIComponent(r.id))}" target="_blank" rel="noopener">查看报告 ↗</a>` : '<span class="stability-record-muted">无公开报告</span>';
     const skipped = history.filter(e => ['manual', 'configuration', 'billing', 'local'].includes(e.outcome));
     const regular = history.filter(e => !skipped.includes(e));
-    const eventRow = e => `<tr><td><time>${esc(RelayStability.time(e.at))}</time><small>${esc(e.test || '检测')}</small></td><td><span class="stability-event-${esc(e.outcome)}">${esc(RelayStability.cause(e.cause))}</span>${e.exclusion_reason ? `<small>${esc(e.exclusion_reason)} · 人工核查标记</small>` : ''}${e.report && e.report.passed + e.report.attention > 0 ? `<small>${e.report.passed} 项通过 · ${e.report.attention} 项需核对</small>` : e.outcome === 'completed' && !e.report ? '<small>评分未公开，不能据此判断质量</small>' : ''}</td>${scoreCell(e.report, 'protocol')}${scoreCell(e.report, 'ability')}<td>${esc(ReportQuality.identityLabels[e.report?.identity] || '未测指纹')}</td><td>${esc(RelayStability.duration(e.duration_ms))}</td><td>${reportCell(e.report)}</td></tr>`;
+    const eventRow = e => `<tr><td><time>${esc(RelayStability.time(e.at))}</time><small>${esc(e.test || '检测')}</small></td><td><span class="stability-event-${esc(e.outcome)}">${esc(RelayStability.cause(e.cause))}</span>${e.exclusion_reason ? `<small>${esc(e.exclusion_reason)} · 人工核查标记</small>` : ''}${e.report && e.report.passed + e.report.attention > 0 ? `<small>${e.report.passed} 项通过 · ${e.report.attention} 项需核对</small>` : e.outcome === 'completed' && !e.report ? '<small>评分未公开，不能据此判断质量</small>' : ''}</td>${scoreCell(e.report, 'protocol')}${scoreCell(e.report, 'ability')}<td title="${esc(ReportQuality.identityReasons[e.report?.identity_reason] || '')}"><span class="badge ${ReportQuality.identityColor({status:e.report?.identity,reason:e.report?.identity_reason})}">${esc(ReportQuality.identityLabel({status:e.report?.identity,reason:e.report?.identity_reason}))}</span></td><td>${esc(RelayStability.duration(e.duration_ms))}</td><td>${reportCell(e.report)}</td></tr>`;
     const rows = regular.map(eventRow).join('');
     const linked = new Set(history.filter(e => e.report).map(e => e.report.id));
     const extra = (row.quality?.records || []).filter(r => !linked.has(r.id)).slice().reverse().slice(0, 16);
@@ -267,20 +268,22 @@ const RelayStability = {
   qualitySummary(row) {
     return `<span class="stability-quality-summary">${['identity', 'ability', 'protocol'].map(kind => {
       const q = RelayStability.qualityState(row, kind), name = { identity: '模型指纹', ability: '能力表现', protocol: '接口功能' }[kind];
-      const hint = q.reports ? `同模型近 7 天公开报告：${q.reports} 份，${q.flagged} 份有信号。未测项目不能判断。` : '同模型近 7 天没有公开的对应检测报告，暂不能判断。';
-      const groups = q.scores || [];
-      return `<span class="stability-quality-chip ${q.tone}" title="${UI.esc(hint)}"><span>${name}</span><strong>${q.label}</strong>${groups.length === 1 ? `<b>${RelayStability.score(groups[0].latest)}<small>/100</small></b>` : ''}${q.reports ? `<small>${q.flagged ? q.flagged + '/' : ''}${q.reports} 份</small>` : ''}</span>`;
+      const hint = (q.reports ? `同模型近 7 天公开报告：${q.reports} 份，${q.flagged} 份有信号。未测项目不能判断。` : '同模型近 7 天没有公开的对应检测报告，暂不能判断。') + (q.explanation ? ' ' + q.explanation : '');
+      const groups = q.scores || [], probability=kind==='identity'?RelayStability.fingerprintPercent(q.probability):'';
+      return `<span class="stability-quality-chip ${q.tone} ${q.colorClass}" title="${UI.esc(hint)}"><span>${name}</span><strong>${UI.esc(q.label)}</strong>${probability?`<b title="依据报告的第一候选占比">${probability}</b>`:''}${groups.length === 1 ? `<b>${RelayStability.score(groups[0].latest)}<small>/100</small></b>` : ''}${q.reports ? `<small>${q.flagged ? q.flagged + '/' : ''}${q.reports} 份</small>` : ''}</span>`;
     }).join('')}</span>`;
   },
   qualityDetails(row, now) {
     const esc = UI.esc;
     const cards = ['identity', 'ability', 'protocol'].map(kind => {
       const q = RelayStability.qualityState(row, kind), name = { identity: '模型指纹', ability: '能力表现', protocol: '接口功能' }[kind];
-      const explanation = q.reports
-        ? `${q.reports} 份公开报告，${q.flagged} 份出现${name}信号${q.inconclusive ? `，${q.inconclusive} 份结论不足` : ''}。${q.status === 'ok' || q.status === 'normal' ? '未见信号仅针对已测项目，不能保证其他时段表现。' : ''}`
+      const explanation = kind==='identity'&&q.reports
+        ? `${q.reports} 份公开报告：${q.consistent_reports||0} 份指纹相符，${q.flagged||0} 份更接近其他型号，${q.related_reports||0} 份指纹相近，${q.inconclusive||0} 份结论不足。`
+        : q.reports
+        ? `${q.reports} 份公开报告，${q.flagged} 份出现${name}信号${q.inconclusive ? `，${q.inconclusive} 份结论不足` : ''}${q.related_reports ? `，${q.related_reports} 份指纹相近` : ''}。${q.status === 'ok' || q.status === 'normal' ? '未见信号仅针对已测项目，不能保证其他时段表现。' : ''}`
         : `同一模型近 7 天没有公开${name}检测报告，暂无法判断。`;
       const source = q.evidence ? `<a href="relays.html?id=${esc(encodeURIComponent(q.evidence.id))}" target="_blank" rel="noopener">查看依据报告 ↗</a><span>${esc(RelayStability.time(q.evidence.at))}${now - q.evidence.at > 86400 ? ' · 记录较旧' : ''}</span>` : '';
-      return `<article><h4>${name}检测<span class="stability-quality-chip ${q.tone}"><strong>${q.label}</strong></span></h4><p>${explanation}</p>${kind === 'identity' ? `<p>${ReportQuality.identityNote}</p><p>${ReportQuality.ruleNote}</p>` : RelayStability.scoreDetails(q)}${source ? `<div class="stability-quality-source">${source}</div>` : ''}</article>`;
+      return `<article class="${q.colorClass}"><h4>${name}检测<span class="stability-quality-chip ${q.tone} ${q.colorClass}"><strong>${esc(q.label)}</strong></span></h4>${kind==='identity'&&q.prediction?`<div class="stability-fingerprint-reading"><span>依据报告的第一候选</span><strong>${esc(q.prediction_name||q.prediction)}</strong>${RelayStability.fingerprintPercent(q.probability)?`<b>${RelayStability.fingerprintPercent(q.probability)}<small>候选占比 · 非历史窗口平均值</small></b>`:''}</div>`:''}<p>${explanation}</p>${q.explanation ? `<p>${esc(q.explanation)}</p>` : ''}${kind === 'identity' ? `<p>${ReportQuality.identityNote}</p><p>${ReportQuality.ruleNote}</p>` : RelayStability.scoreDetails(q)}${source ? `<div class="stability-quality-source">${source}</div>` : ''}</article>`;
     }).join('');
     return `<section class="stability-quality-details" aria-label="能力、指纹与接口功能依据"><header><h3>能力、指纹与接口功能</h3><p>同站点、同模型近 7 天已公开报告，涵盖不同测试配置；保留窗口内最严重信号，不代表当前仍异常。</p></header><div>${cards}</div></section>`;
   },
@@ -370,12 +373,11 @@ const RelayStability = {
       const content = dates.map(date => {
         const b = row.calendar?.[date]?.[key] || { completed: 0, failed: 0, unknown: 0, configuration: 0 };
         const uncertain = b.unknown;
-        const manual = b.manual || 0;
         const billing = b.billing || 0;
         const local = b.local || 0;
-        const tone = b.failed ? (b.completed ? 'warn' : 'bad') : uncertain ? 'uncertain' : (billing || local || b.configuration || manual) && !b.completed ? 'skipped' : b.completed ? 'good' : 'unobserved';
+        const tone = b.failed ? (b.completed ? 'warn' : 'bad') : uncertain ? 'uncertain' : (billing || local || b.configuration) && !b.completed ? 'skipped' : b.completed ? 'good' : 'unobserved';
         const symbol = ({ unobserved: '·', good: '✓', bad: '×', warn: '!', uncertain: '?', skipped: '–' })[tone];
-        const detail = `${date} ${label} ${time}：${b.completed} 次完成，${b.failed} 次明确失败，${b.unknown} 次详细原因未记录，${b.configuration} 次鉴权/配置问题（不计失败），${manual} 次人工排除，${billing} 次账户额度不足、${local} 次检测程序异常（均不计失败）。${!b.completed && !b.failed && !uncertain && !billing && !local && !b.configuration && !manual ? '未测，不能判断。' : ''}`;
+        const detail = `${date} ${label} ${time}：${b.completed} 次完成，${b.failed} 次明确失败，${b.unknown} 次详细原因未记录，${b.configuration} 次鉴权/配置问题（不计失败），${billing} 次账户额度不足、${local} 次检测程序异常（均不计失败）。${!b.completed && !b.failed && !uncertain && !billing && !local && !b.configuration ? '未测，不能判断。' : ''}`;
         return `<button type="button" data-stability-cell class="stability-cell ${tone}" tabindex="0" title="${esc(detail)}" aria-label="${esc(detail)}">${symbol}${uncertain && b.failed ? '<sup>?</sup>' : ''}</button>`;
       }).join('');
       return `<span class="stability-period-label">${label}<small>${time}</small></span>${content}`;
@@ -402,7 +404,7 @@ const RelayStability = {
     }).join('');
     const why = !row.eligible ? row.ineligible_reasons.map(esc).join('；') : '达到基本采样门槛，但仍不等于全天在线率。';
     const badge = row.failed ? ['warn', row.last_outcome === 'failed' ? '接口失败' : '失败后测通'] : row.excluded.unknown ? ['uncertain', '原因未记录'] : (timing.slow_count || 0) ? ['warn', '耗时波动'] : row.excluded.billing && !row.samples ? ['unobserved', '账户额度不足'] : a.stale ? ['unobserved', '待复测'] : row.eligible ? ['good', '采样内完成'] : ['unobserved', '待观察'];
-    const legend = '<div class="stability-legend"><span><i class="good"></i>完成</span><span><i class="bad"></i>失败</span><span><i class="warn"></i>有成功也有失败</span><span><i class="uncertain"></i>原因未记录</span><span><i class="skipped"></i>配置/排除，不计失败</span><span><i class="unobserved"></i>未测，不能判断</span></div>';
+    const legend = '<div class="stability-legend"><span><i class="good"></i>完成</span><span><i class="bad"></i>失败</span><span><i class="warn"></i>有成功也有失败</span><span><i class="uncertain"></i>原因未记录</span><span><i class="skipped"></i>配置等问题，不计失败</span><span><i class="unobserved"></i>未测，不能判断</span></div>';
     return `<article class="stability-station-card ${a.tone}" ${row.station.id ? `data-relay-id="${esc(row.station.id)}" data-relay-placement="${row.eligible ? 'stability_ranked' : 'stability_observing'}"` : ''}><details class="stability-station-details">
       <summary class="stability-compact-summary" data-relay-click="details"><span class="stability-compact-site">${RelayStability.stationMark(row.station)}<span><span class="stability-site-title"><strong class="stability-site-name">${esc(row.station.name)}</strong>${RelayStability.stationVisit(row.station)}</span><span class="stability-domain">${esc(row.station.domain)}</span></span></span>
       <span class="stability-compact-status"><span class="stability-tags"><span class="stability-state-badge ${badge[0]}"><i aria-hidden="true"></i>${badge[1]}</span>${causes}${(row.excluded.unknown && !row.diagnostic_types?.unrecorded) ? `<span class="stability-uncertain-tag">${row.excluded.unknown} 次原因未记录</span>` : ''}</span><span class="stability-card-conclusion"><strong>${a.title}</strong></span></span>
@@ -414,6 +416,6 @@ const RelayStability = {
       <div class="stability-card-evidence"><section><h3>哪天、哪个时段出过问题</h3>${RelayStability.calendar(row)}${legend}<p class="stability-cell-detail" data-stability-cell-detail aria-live="polite">点击色块，查看该时段实际发生了什么。</p></section><section><h3>整轮检测耗时 <small>非首字响应速度</small></h3><div class="stability-timing-numbers"><span>通常 <b>${esc(RelayStability.duration(timing.median_ms))}</b></span><span>最慢 <b>${esc(RelayStability.duration(timing.max_ms))}</b></span></div>${RelayStability.sparkline(row)}</section></div>
       <div class="stability-last-events"><div><span>最近明确接口失败</span><strong>${row.last_failure ? esc(RelayStability.time(row.last_failure)) : '记录中未发现'}</strong></div><div><span>失败后再次完成</span><strong>${row.last_recovery ? esc(RelayStability.time(row.last_recovery)) : '暂无对应记录'}</strong></div></div>
       ${RelayStability.records(row)}
-      <details class="stability-record-details"><summary>查看检测经过与统计依据</summary><p>${row.completed} 次完成 / ${row.failed} 次明确接口失败；任务完成率 ${RelayStability.percent(row)}。覆盖 ${row.covered_days}/7 天，共 ${row.samples} 次有效样本。</p><p>另有 ${row.excluded.local} 次本地停止/预算限制、${row.excluded.configuration} 次鉴权/配置问题、${row.excluded.unknown} 次失败未记录详细原因、${row.excluded.billing || 0} 次余额不足/额度用尽、${row.excluded.manual || 0} 次人工排除未进入完成率（均不计接口失败）。当前排队或运行中 ${row.pending} 次。</p><p>最近连败 ${row.failure_streak} 次，窗口内最长连续失败 ${row.max_failure_streak || 0} 次；失败后完成 ${row.recoveries} 次。</p><p>${a.stale ? '最近有效记录已超过 24 小时，无法确认当前状态。' : ''}${why}</p></details></div></details></article>`;
+      <details class="stability-record-details"><summary>查看检测经过与统计依据</summary><p>${row.completed} 次完成 / ${row.failed} 次明确接口失败；任务完成率 ${RelayStability.percent(row)}。覆盖 ${row.covered_days}/7 天，共 ${row.samples} 次有效样本。</p><p>另有 ${row.excluded.local} 次本地停止/预算限制、${row.excluded.configuration} 次鉴权/配置问题、${row.excluded.unknown} 次失败未记录详细原因、${row.excluded.billing || 0} 次余额不足/额度用尽未进入完成率（均不计接口失败）。当前排队或运行中 ${row.pending} 次。</p><p>最近连败 ${row.failure_streak} 次，窗口内最长连续失败 ${row.max_failure_streak || 0} 次；失败后完成 ${row.recoveries} 次。</p><p>${a.stale ? '最近有效记录已超过 24 小时，无法确认当前状态。' : ''}${why}</p></details></div></details></article>`;
   }
 };

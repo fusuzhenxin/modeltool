@@ -266,6 +266,25 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.client.get("/admin/models.js").status_code, 200)
         self.assertEqual(self.client.get("/api/public/bootstrap").json()["reports"], [])
 
+    def test_popup_announcements_roundtrip_validation_and_assets(self):
+        legacy = self.post("announcements", {"title": "旧公告", "content": "滚动显示"}).json()
+        self.assertEqual(legacy["display_mode"], "banner")
+        spec = {"title": "奖品上新", "content": "第一行\n第二行", "display_mode": "popup", "icon": "/media/" + "a" * 24 + ".webp", "display_date": "2026-12-01", "link": "/points", "button_text": "去兑换", "background_color": "#65a30d", "text_color": "#ffffff", "placement": "home"}
+        response = self.post("announcements", spec)
+        self.assertEqual(response.status_code, 200, response.text)
+        popup = response.json()
+        public = self.client.get("/api/public/bootstrap?content_only=true").json()["announcements"]
+        saved = next(row for row in public if row["id"] == popup["id"])
+        for key, value in spec.items():
+            self.assertEqual(saved[key], value, key)
+        changed = self.put("announcements/" + popup["id"], spec | {"content": "更新正文", "enabled": False})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertNotIn(popup["id"], [row["id"] for row in self.client.get("/api/public/bootstrap?content_only=true").json()["announcements"]])
+        for field, invalid in [("display_mode", "anything"), ("display_date", "2026-02-30"), ("button_text", "x" * 31), ("icon", "javascript:alert(1)"), ("link", "javascript:alert(1)"), ("link", "//evil.example"), ("link", "/\\evil.example"), ("link", "/\t/evil.example")]:
+            self.assertEqual(self.post("announcements", spec | {field: invalid}).status_code, 422, (field, invalid))
+        for path in ("/js/announcements.js", "/css/announcements.css", "/admin/announcements.js", "/admin/announcements.css"):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+
     def test_discover_models_with_unsaved_and_encrypted_credentials(self):
         calls = []
         def catalog(url, headers, timeout):

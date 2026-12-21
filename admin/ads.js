@@ -1,6 +1,8 @@
 /* Advertisement material editor; uploads use the existing authenticated media API. */
 const AdminAds = {
   placements: [
+    ["intro_card", "首屏品牌卡片（1 条，建议方形 Logo）"],
+    ["intro_banner", "页首品牌长条（1 条，建议方形 Logo）"],
     ["masthead", "顶部通栏（1 条，以文字为主）"],
     ["banner", "首屏横幅（1 条，建议 1200 × 200）"],
     ["hero", "顶部赞助商（最多 5 条，建议 600 × 240）"],
@@ -28,7 +30,7 @@ const AdminAds = {
     return [record.placement === "dock" ? "left" : record.placement];
   },
   markup(record, slot, esc) {
-    const content = slot === "masthead"
+    const content = ["intro_card", "intro_banner"].includes(slot) ? `<div class="sponsor-slot sponsor-preview sponsor-preview--${slot}">${Ads.promotion(slot, record, esc)}</div>` : slot === "masthead"
       ? `<div class="ad-masthead"><div class="ad-masthead-inner"><span class="ad-disclosure">推广</span><a><strong>${esc(record.title)}</strong><span>${esc(record.description)}</span><b>↗</b></a></div></div>`
       : Ads.card(record, 0, ["hero", "footer"].includes(slot) ? "card" : ["left", "right"].includes(slot) ? "floating" : "banner", esc);
     const label = this.placements.find(([key]) => key === slot)?.[1].split("（")[0] || slot;

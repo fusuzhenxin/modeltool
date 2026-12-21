@@ -38,6 +38,21 @@ function sample(extra = {}) {
   };
 }
 
+test('指纹分享保留新版拒绝原因，近亲状态与原报告一致',()=>{
+  const {page,poster}=client();
+  const quality=vm.runInContext('ReportQuality',page);
+  const source={engine:'modeltrace-v6',kind:'trace',claimed:'gpt-6.1-sol',prediction:'gpt-6-astra',prediction_name:'GPT-6 Astra',
+    accepted_model:'gpt-6-astra',decision:'accept',probability:.849,runner_up:.15,used_outputs:3,known:true,method:'api',
+    results:[{model:'gpt-6-astra',probability:.849},{model:'gpt-6.1-sol',probability:.15}],raw:'private-answer',api_key:'private-key'};
+  let shared=poster.traceView(poster.fromTrace(source));
+  assert.equal(quality.fingerprint(shared).status,'related');
+  const sameModel = poster.traceView(poster.fromTrace({...source,claimed:source.prediction}));
+  assert.equal(quality.fingerprint(sameModel).status,'consistent');
+  shared=poster.traceView(poster.fromTrace({...source,decision:'reject',accepted_model:null,reject_reason:'outside_library_or_incompatible'}));
+  assert.equal(quality.fingerprint(shared).reason,'outside_library');
+  assert.doesNotMatch(JSON.stringify(shared),/private-answer|private-key/);
+});
+
 test("公开报告分享地址保留本地来源，只含报告 ID，不携带旧参数或摘要正文", async () => {
   const { poster, copied } = client();
   const report = poster.fromPublic(sample({ id: "a/b?x#中文" }));

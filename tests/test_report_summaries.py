@@ -96,3 +96,20 @@ class ReportSummariesTests(unittest.TestCase):
         with self.db.connect(write=True) as con:
             con.execute("UPDATE entities SET data=json_set(data,'$.excluded_reason','billing') WHERE kind='reports' AND id='r'")
         self.assertEqual(list(self.db.report_rows(summary=True, published=True)), [])
+
+    def test_existing_trace_rejection_reason_is_upgraded_once_without_rewriting_report(self):
+        self.report['result']['sections'][0] = self.trace | {'engine':'modeltrace-v6','decision':'reject',
+            'accepted_model':None,'reject_reason':'outside_library_or_incompatible'}
+        self.db.save('reports','r',self.report)
+        before=self.db.get('reports','r')
+        with self.db.connect(write=True) as con:
+            con.execute("UPDATE report_summaries SET trace_summary=json_remove(trace_summary,'$.projection_version','$.reject_reason') WHERE id='r'")
+        self.assertEqual(list(self.db.report_rows(summary=True))[0]['result']['identity']['reason'],'attribution_rejected')
+        upgraded=Database(self.temp.name)
+        result=list(upgraded.report_rows(summary=True))[0]['result']['identity']
+        self.assertEqual(result['reason'],'outside_library')
+        self.assertEqual(upgraded.get('reports','r'),before)
+        with upgraded.connect() as con:
+            self.assertEqual(con.execute("SELECT json_extract(trace_summary,'$.projection_version') FROM report_summaries WHERE id='r'").fetchone()[0],2)
+        restarted=Database(self.temp.name)
+        self.assertEqual(list(restarted.report_rows(summary=True))[0]['result']['identity'],result)

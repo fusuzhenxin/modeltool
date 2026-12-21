@@ -80,6 +80,23 @@ test("流式输出保留截断原因，空响应与额度耗尽分开", async ()
   }
   await assert.rejects(api(async () => new Response('{"choices":[{"message":{"content":""},"finish_reason":"stop"}]}')).complete({...options,long:false}), {code:"empty_response"});
 });
+
+test("本站无上限仍被上游截断时准确说明来源，不提示用户配置前台或自动重发", async () => {
+  let calls = 0;
+  const instance = api(async () => {
+    calls++;
+    return new Response(JSON.stringify({ choices: [{ message: { content: "", reasoning_content: "private" }, finish_reason: "length" }] }));
+  });
+  instance.outputTokenLimit = 0;
+  await assert.rejects(instance.complete({ ...options, long: false }), error => {
+    assert.equal(error.code, "output_exhausted");
+    assert.match(error.message, /接口达到自身的输出 Token 上限/);
+    assert.match(error.message, /本站未设置输出长度限制/);
+    assert.doesNotMatch(error.message, /接口设置|提高单次输出|private/);
+    return true;
+  });
+  assert.equal(calls, 1);
+});
 const sse = (value) => "data: " + JSON.stringify(value) + "\n\n";
 const envelope = (text, end = true, status = 200) => sse({ type: "status", status }) + sse({ type: "chunk", text }) + (end ? sse({ type: "end" }) : "");
 function response(text, bytewise = false) {

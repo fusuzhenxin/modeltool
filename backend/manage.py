@@ -94,6 +94,9 @@ def restore(archive, target):
         con.execute("DELETE FROM sessions")
         if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sponsor_sessions'").fetchone():
             con.execute("DELETE FROM sponsor_sessions")
+        for table in ('member_sessions','member_codes','member_tests','member_ad_visits'):
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                con.execute('DELETE FROM '+table)
         con.execute("UPDATE jobs SET status='interrupted',ended=?,error='备份恢复后请手动重试' WHERE status IN ('queued','running')", (now(),))
         settings = db.get("settings", "site", con)
         settings["paused"] = True

@@ -1,7 +1,7 @@
 /* Stability view: one comparison surface, with evidence disclosed per station. */
 .relay-stability-entry { display:inline-flex; margin-top:10px; align-items:center; font-size:13px; font-weight:600; }
 .page:has(#relay-stability) { --st-muted:#68788e; --st-purple:#8058b4; --st-purple-bg:#f3eefb; --st-amber:#a76b17; --st-amber-bg:#fff6e6; --st-green:#138263; --st-green-bg:#eaf8f1; --st-red:#c04a58; --st-red-bg:#fff0f2; }
-.page:has(#relay-stability) > .container { max-width:1280px; }
+.page:has(#relay-stability) > .container { max-width:var(--container); }
 .page-intro-layout:has(#relay-stability) { grid-template-columns:minmax(0,1fr) 330px; gap:0 32px; }
 .page-intro-layout:has(#relay-stability) > .page-promo { margin:24px 0; }
 .page-intro-layout:has(#relay-stability) > .stability-head { padding:26px 0 23px; }
@@ -80,12 +80,18 @@
 .stability-quality-chip { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; border-radius:5px; padding:3px 7px; font-size:10px; line-height:1.6; }
 .stability-quality-chip > span { opacity:.8; }
 .stability-quality-chip strong { font-weight:600; }
+.stability-fingerprint-reading{margin:14px 0;padding:14px 16px;background:var(--soft);border:1px solid var(--line);border-radius:9px;overflow-wrap:anywhere}
+.stability-fingerprint-reading>span{display:block;font-size:10px;color:var(--muted);margin-bottom:5px}
+.stability-fingerprint-reading>strong{display:block;font-size:15px;line-height:1.6;color:var(--ink)}
+.stability-fingerprint-reading>b{display:block;font-size:24px;line-height:1.6;color:var(--identity-ink,var(--blue));margin-top:7px;font-variant-numeric:tabular-nums}
+.stability-fingerprint-reading small{display:block;font-size:10px;font-weight:400;color:var(--muted)}
 .stability-quality-chip small { font-size:9px; font-variant-numeric:tabular-nums; opacity:.8; }
 .stability-quality-chip.good { color:var(--st-green); background:var(--st-green-bg); }
 .stability-quality-chip.warn { color:var(--st-amber); background:var(--st-amber-bg); }
 .stability-quality-chip.bad { color:var(--st-red); background:var(--st-red-bg); }
 .stability-quality-chip.uncertain { color:var(--st-purple); background:var(--st-purple-bg); }
 .stability-quality-chip.unobserved { color:var(--st-muted); background:var(--gray-bg); }
+.stability-quality-chip.related { max-width:100%; color:var(--blue); background:var(--blue-soft); }
 .stability-quality-details { margin-bottom:16px; }
 .stability-quality-details > header { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; margin:0 0 10px; }
 .stability-quality-details h3 { margin:0; color:var(--ink); font-size:12px; font-weight:650; }

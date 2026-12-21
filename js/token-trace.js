@@ -26,7 +26,7 @@ const TokenTrace = (() => {
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const response = await fetch(Api.proxyUrl(), { method: "POST", signal: controller.signal,
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload }) });
+        headers: { "Content-Type": "application/json", ...(typeof MemberRewards!=="undefined"?MemberRewards.headers():{}) }, body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload }) });
       const text = await response.text();
       let data;
       try { data = JSON.parse(text); } catch (_) { throw new Error("指纹接口未返回有效 JSON，已停止采样"); }
@@ -101,12 +101,12 @@ const TokenTrace = (() => {
       results, diagnostics: [], errors: [], at: Engine.now(),
       sampling_cells: Object.values(cells).map((c) => ({ cell: c.cellId, valid: c.validCount, total: c.totalCount })) };
   }
-  function resultHtml(section, esc) {
+  function resultHtml(section, esc, shareButtons = "") {
     if (section.coverage === "unsupported") return `<article class="panel mt16"><div class="panel-bd"><h3>此模型版本暂未覆盖</h3><p>${esc(section.claimed)} 暂无对应指纹基准，本次未发送模型请求。可继续使用能力测试与中转站功能检测。</p></div></article>`;
     const labels = { match: "与参考分布接近", mismatch: "与参考分布差异较大", uncertain: "参考比对不确定", insufficient: "有效样本不足" };
     const comp = section.reference_comparison || {};
     const distance = (n) => typeof n === "number" && Number.isFinite(n) ? n.toFixed(4) : "—";
-    return `<article class="panel mt16 fingerprint-report fingerprint-inconclusive"><div class="panel-hd"><h3>模型指纹 · 参考比对</h3><span>示例基准 · 不作身份判定</span></div><div class="panel-bd">
+    return `<article class="panel mt16 fingerprint-report fingerprint-inconclusive"><div class="panel-hd trace-result-head"><h3>模型指纹 · 参考比对</h3>${shareButtons}<span>示例基准 · 不作身份判定</span></div><div class="panel-bd">
       <h2>${esc(labels[comp.verdict] || labels.insufficient)}</h2>
       <p>宣称模型：${esc(section.claimed)}<br>对应示例：${esc(section.reference_model || "未提供")}<br>与对应示例的分布距离（JSD）：<strong>${distance(comp.meanJsd)}</strong>，越小越接近。</p>
       <p>有效短回答 ${esc(section.used_outputs ?? 0)} / ${esc(section.target_outputs ?? 200)}，可比维度 ${esc(comp.comparableCellCount ?? 0)} / 8。${comp.comparableCellCount < 4 ? "至少需要 4 个维度各有 10 份有效回答。" : ""}</p>

@@ -1,14 +1,5 @@
-(function () {
-  if (typeof location !== "undefined" && location.pathname.endsWith("/relay-apply.html")) return;
-  if (window.__vdVisit) return;
-  var s = document.createElement("script");
-  s.src = "https://www.veridrop.cn/js/visit.js?v=20261020a";
-  s.setAttribute("data-site", "modeltool");
-  s.setAttribute("data-endpoint", "https://www.veridrop.cn/api/visit");
-  document.head.appendChild(s);
-})();
-
 const Actions = {};
+const TRACE_DEFAULT_MODEL_ID = "gpt-6.3-astra";
 
 const App = {
   page: "home",
@@ -17,11 +8,18 @@ const App = {
   phase: "think",
   show: "all",
   async start(page) {
+    if (page === "result" && new URLSearchParams(location.search).get("view") === "artwork") {
+      await showStandaloneArtwork();
+      return;
+    }
     const startToken = {};
     App.startToken = startToken;
-    const stabilityView = page === "relays" && typeof location !== "undefined" && new URLSearchParams(location.search).get("view") === "stability";
+    const relayQuery = page === "relays" && typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+    const stabilityView = relayQuery?.get("view") === "stability";
+    const dailyView = relayQuery && !relayQuery.get("id") && !["stability", "artworks"].includes(relayQuery.get("view"));
     const contentReady = typeof PublicData !== "undefined" ? PublicData.loadContent() : null;
-    const publicReady = stabilityView || page === "relayApply" ? contentReady : typeof PublicData !== "undefined" ? PublicData.load(page !== "relays" || typeof location === "undefined" || !new URLSearchParams(location.search).get("id"), false, true) : null;
+    const publicReady = stabilityView || ["relayApply", "claude", "points", "login", "traceHistory"].includes(page) ? contentReady : typeof PublicData !== "undefined" ? PublicData.load(!relayQuery?.get("id"), false, true, page === "home" ? "home" : dailyView ? "daily" : "") : null;
+    if (typeof Api !== "undefined") Api.outputTokenLimit = 0;
     await Store.init();
     if (page === "trace" && typeof Trace !== "undefined") await Trace.loadBank().catch(() => null);
     if (App.startToken !== startToken) return;
@@ -45,6 +43,7 @@ const App = {
       if (App.startToken !== startToken) return;
       const notices = document.getElementById("public-notices");
       if (notices && typeof PublicData !== "undefined") notices.innerHTML = PublicData.notices(page === "home");
+      if (typeof SiteAnnouncements !== "undefined" && typeof PublicData !== "undefined") SiteAnnouncements.mount(PublicData.announcements, page === "home");
       if (typeof Ads !== "undefined") Ads.mount(page);
     });
     await publicReady;
@@ -66,7 +65,9 @@ const App = {
     }
     applyHead();
     if (Pages.mount && Pages.mount[page]) Pages.mount[page]();
+    if (typeof ShareStats !== "undefined") ShareStats.opened(page);
     if (typeof Ads !== "undefined") Ads.mount(page);
+    if (typeof SiteAnnouncements !== "undefined" && typeof PublicData !== "undefined") SiteAnnouncements.mount(PublicData.announcements, page === "home");
   },
   refresh() { App.start(App.page); }
 };
@@ -161,14 +162,16 @@ function apiHint() {
     let host = cfg.baseUrl;
     try { host = new URL(cfg.baseUrl).host; } catch (err) { host = cfg.baseUrl; }
     const extra = cfg.modelOverride ? "，模型 ID 覆盖为 " + UI.esc(cfg.modelOverride) : "";
-    return `<p class="note mt16">将请求 ${UI.esc(host)}${extra}。密钥只保存在这台浏览器。<button type="button" class="linkish" data-action="open-api">修改接口</button></p>`;
+    return `<p class="note mt16" data-api-hint>将请求 ${UI.esc(host)}${extra}。密钥只保存在这台浏览器。<button type="button" class="linkish" data-action="open-api">修改接口</button></p>`;
   }
   const where = UI.siteIsLocal()
     ? "并用 start.bat 打开本站。浏览器会把请求交给本机转发，再由本机去调接口。"
     : "请求由当前网站转发到你填写的接口。";
-  return `<p class="note mt16">开始前要填写接口地址和密钥，${where}<button type="button" class="linkish" data-action="open-api">去填写</button></p>`;
+  return `<p class="note mt16" data-api-hint>开始前要填写接口地址和密钥，${where}<button type="button" class="linkish" data-action="open-api">去填写</button></p>`;
 }
 function ensureApi() {
+  if (App.changingApi) { UI.toast("正在切换接口，请稍候"); return false; }
+  if (!Store.apiCurrent()) { UI.toast("其他页面已更改接口设置，请刷新后再开始检测。"); return false; }
   const cfg = Store.api();
   if (cfg.baseUrl && cfg.apiKey) return true;
   Actions["open-api"]();
@@ -193,13 +196,29 @@ function suiteNote() {
   const candy = suiteCount("detect-candy-count");
   return "一次测完按顺序跑能力、逻辑、代码、问答（各 " + basic + " 题）、糖果（" + candy + " 题），最后生成一幅 2D 鹈鹕骑车。只出中等题。这一档不够时做到用完为止。测完回到这一页汇总。";
 }
+function cyclingTest(modeId, subjectId) {
+  const mode = DATA.pelicanModes.find((item) => item.id === modeId) || DATA.pelicanModes[1];
+  const subject = DATA.cyclingSubjects?.find((item) => item.id === subjectId);
+  if (!subject) return { ...mode, title: "鹈鹕骑车" };
+  const format = {
+    svg: "在 HTML 中只用内联 SVG 绘制和播放动画。",
+    html2d: "用内联 SVG 或 Canvas 绘制 2D 动画，页面可离线打开。",
+    three: "用 Three.js 绘制 3D 动画。"
+  };
+  return { ...mode, subject, title: subject.title, prompt: subject.task + "\n" + format[mode.id] + "提供暂停与继续按钮。" };
+}
+function cyclingRecordType(task) {
+  if (!task.pelicanMode) return "—";
+  const test = cyclingTest(task.pelicanMode, task.artSubject);
+  return test.subject ? test.title + " · " + test.name : test.name;
+}
 function createLiveTask(kind, opts) {
   if (!ensureApi()) return null;
   const cfg = Store.api();
   const model = DATA.model(opts.modelId);
   const requested = (cfg.modelOverride || model.id).trim();
   const pelican = kind === "pelican";
-  const mode = pelican ? (DATA.pelicanModes.find((item) => item.id === (opts.variant || "html2d")) || DATA.pelicanModes[1]) : null;
+  const mode = pelican ? cyclingTest(opts.variant, opts.artSubject) : null;
   let name = DATA.kinds[kind].label + "-" + UI.diffLabel(opts.difficulty || "medium");
   if (kind === "candy") {
     const n = Store.tasks().filter((item) => /^糖果测试-第\d+次$/.test(item.name)).length + 1;
@@ -207,7 +226,7 @@ function createLiveTask(kind, opts) {
   }
   if (pelican) {
     const n = Store.tasks().filter((item) => item.kind === "pelican" && item.pelicanMode).length + 1;
-    name = "鹈鹕骑车-" + mode.short + "-第" + n + "次";
+    name = mode.title + "-" + mode.short + "-第" + n + "次";
   }
   return Store.addTask({
     kind,
@@ -216,7 +235,9 @@ function createLiveTask(kind, opts) {
     modelName: cfg.modelOverride ? model.name + "（" + requested + "）" : model.name,
     requestedModel: requested,
     source: "live",
+    usageRun: typeof TestUsage !== "undefined" ? crypto.randomUUID() : null,
     pelicanMode: mode ? mode.id : "",
+    ...(mode?.subject ? { artSubject: mode.subject.id } : {}),
     difficulty: opts.difficulty || "medium",
     count: pelican ? 1 : opts.count,
     rounds: pelican ? 1 : null,
@@ -274,7 +295,7 @@ function checks(lines) {
   return `<ul class="checks">${lines.map((line) => `<li><span class="tick">${UI.icon("check")}</span><span>${line}</span></li>`).join("")}</ul>`;
 }
 function hero(opts) {
-  const art = UI.veridropCard();
+  const art = UI.sponsorCard();
   const icon = opts.icon ? `<span class="ico-box">${UI.icon(opts.icon)}</span>` : "";
   const head = (opts.icon || opts.back)
     ? `<div class="hero-title">${opts.back || ""}${icon}<h1>${opts.title}</h1></div>`
@@ -401,9 +422,29 @@ function questionBlock(item, index, opened) {
     <div class="q-detail">${code}${options}<div class="explain">${UI.esc(item.explain)}</div>${item.compatibility ? `<p class="note">${UI.esc(item.compatibility)}</p>` : ""}${item.reply ? `<div class="explain">模型原文：${UI.esc(item.reply)}</div>` : ""}</div>
   </div>`;
 }
+async function showStandaloneArtwork() {
+  const id = qs().id;
+  if (id) await Store.init();
+  const artwork = id ? Store.task(id) : Poster.fromLocation();
+  const main = document.createElement("main");
+  document.body.replaceChildren(main);
+  if (!artwork?.html) {
+    main.className = "empty";
+    main.textContent = "找不到这份作品，请从作品结果页重新打开。";
+    return;
+  }
+  document.title = artwork.name || "作品预览";
+  const frame = document.createElement("iframe");
+  frame.className = "artwork-fullscreen";
+  frame.title = document.title;
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.referrerPolicy = "no-referrer";
+  frame.srcdoc = artwork.html;
+  main.append(frame);
+}
 function artworkResult(task) {
   const active = "pelican";
-  const mode = DATA.pelicanModes.find((item) => item.id === task.pelicanMode);
+  const mode = cyclingTest(task.pelicanMode, task.artSubject);
   const info = Api.artworkInfo(task.score);
   const artReport = typeof Poster === "undefined" ? null : Poster.fromTask(task);
   const artShare = shareHead(artReport);
@@ -423,27 +464,29 @@ function artworkResult(task) {
       <div class="stat"><div class="k">说明</div><div class="v" style="font-size:14px;font-weight:650">看画面，不只看分数</div></div>
     </section>
     <article class="panel mt16">
-      <div class="panel-hd"><h3>${UI.icon("car")} 鹈鹕骑车</h3>
+      <div class="panel-hd artwork-toolbar"><h3>${UI.icon("car")} ${UI.esc(mode.title)}</h3>
         <div class="ops">
+          ${artReport ? Poster.buttons() : ""}
+          ${task.html ? `<a class="btn btn-ghost btn-sm" href="result.html?id=${encodeURIComponent(task.id)}&amp;view=artwork" target="_blank" rel="noopener noreferrer">新标签页查看 ↗</a>` : ""}
           <button class="btn btn-primary btn-sm" type="button" data-action="download-html" data-id="${task.id}" ${task.html || task.reply ? "" : "disabled"}>下载 HTML</button>
           <button class="btn btn-ghost btn-sm" type="button" data-action="rerun" data-id="${task.id}">再测一次</button>
         </div>
       </div>
       <div class="panel-bd">
-        ${task.html ? `<iframe id="art-frame" class="art-frame" sandbox="allow-scripts" title="鹈鹕骑车预览"></iframe>` : `<div class="empty"><h3>没有提取出可展示的页面</h3><p>${UI.esc(info.desc)}</p></div>`}
-        <p class="note mt16">${UI.esc(info.desc)} 长嘴、喉囊和是不是骑在车上，要看上面的画面。</p>
+        ${task.html ? `<iframe id="art-frame" class="art-frame" sandbox="allow-scripts" title="${UI.esc(mode.title)}预览"></iframe>` : `<div class="empty"><h3>没有提取出可展示的页面</h3><p>${UI.esc(info.desc)}</p></div>`}
+        <p class="note mt16">${UI.esc(info.desc)} ${UI.esc(mode.subject?.check || "长嘴、喉囊和是不是骑在车上，要看上面的画面。")}</p>
         ${task.compatibility ? `<p class="note">${UI.esc(task.compatibility)}</p>` : ""}
       </div>
     </article>
-    <article class="panel mt16">
-      <div class="panel-hd"><h3>${UI.icon("code")} 模型原文</h3></div>
+    <details class="panel mt16 artwork-source">
+      <summary class="panel-hd"><span class="artwork-source-title">${UI.icon("code")} 模型原文</span><span class="artwork-source-toggle"><span>展开</span><span>收起</span><i aria-hidden="true"></i></span></summary>
       <div class="panel-bd"><pre class="code">${UI.esc(task.reply || task.html || "没有原文")}</pre></div>
-    </article>`);
+    </details>`);
 }
 function stageHtml(task) {
   if (task && task.pelicanMode && task.status === "running" && !task.html) {
-    const mode = DATA.pelicanModes.find((item) => item.id === task.pelicanMode) || DATA.pelicanModes[1];
-    return `<div class="note">${UI.esc(mode.name)}</div><h2 style="margin:12px 0 8px;font-size:18px">正在生成鹈鹕骑车</h2><p>${UI.esc(mode.prompt)}</p><div class="think"><span class="dots">${App.runError ? "" : "模型正在写 HTML"}</span></div><p class="note" id="generation-progress" role="status" aria-live="polite">${UI.esc(App.generationProgress || "正在连接，单次最长等待 30 分钟。")}</p>${App.runError ? `<div class="explain" style="color:#ef5d5d">${UI.esc(App.runError)}</div><button type="button" class="btn btn-primary btn-sm" data-action="retry-run">重试</button>` : ""}`;
+    const mode = cyclingTest(task.pelicanMode, task.artSubject);
+    return `<div class="note">${UI.esc(mode.name)}</div><h2 style="margin:12px 0 8px;font-size:18px">正在生成${UI.esc(mode.title)}</h2><p>${UI.esc(mode.prompt)}</p><div class="think"><span class="dots">${App.runError ? "" : "模型正在写 HTML"}</span></div><p class="note" id="generation-progress" role="status" aria-live="polite">${UI.esc(App.generationProgress || "正在连接，单次最长等待 30 分钟。")}</p>${App.runError ? `<div class="explain" style="color:#ef5d5d">${UI.esc(App.runError)}</div><button type="button" class="btn btn-primary btn-sm" data-action="retry-run">重试</button>` : ""}`;
   }
   if (!task || task.status !== "running") {
     return `<div class="empty"><h3>这道测试不在进行中</h3><a class="btn btn-primary" href="${task ? taskLink(task) : "index.html"}">返回</a></div>`;
@@ -687,7 +730,16 @@ function sharedTaskPage(report) {
   const note = report.html
     ? "这是一份分享结果。打开这条链接就能看到作品。海报上的二维码放不下整页 HTML，扫码只能看到分数。链接里没有密钥，也没有题目。"
     : "这是一份分享结果。链接和海报里只有分数和结论，没有题目、作品和密钥。";
-  const art = report.html ? `<article class="panel mt16"><div class="panel-hd"><h3>${UI.icon("car")} 鹈鹕骑车</h3><div class="ops"><button class="btn btn-ghost btn-sm" type="button" data-action="open-shared-html">新标签页打开</button><button class="btn btn-primary btn-sm" type="button" data-action="download-shared-html">${UI.icon("download")} 下载 HTML</button></div></div><div class="panel-bd"><iframe id="art-frame" class="art-frame" sandbox="allow-scripts" title="鹈鹕骑车预览"></iframe></div></article>` : "";
+  const artTitle = DATA.cyclingSubjects?.find((item) => item.id === report.artSubject)?.title || "鹈鹕骑车";
+  const art = report.html ? `<article class="panel mt16">
+    <div class="panel-hd artwork-toolbar"><h3>${UI.icon("car")} ${UI.esc(artTitle)}</h3>
+      <div class="ops">${Poster.buttons()}
+        <button class="btn btn-ghost btn-sm" type="button" data-action="open-shared-html">新标签页查看 ↗</button>
+        <button class="btn btn-primary btn-sm" type="button" data-action="download-shared-html">${UI.icon("download")} 下载 HTML</button>
+      </div>
+    </div>
+    <div class="panel-bd"><iframe id="art-frame" class="art-frame" sandbox="allow-scripts" title="${UI.esc(artTitle)}预览"></iframe></div>
+  </article>` : "";
   return UI.shell(active, `
     <div class="page-head relay-head" data-share>
       <div>
@@ -780,19 +832,20 @@ const Pages = {
       <time>${UI.esc(row.time || "")}</time>
     </a>`).join("") || `<div class="empty">还没有使用记录</div>`;
     return UI.shell("home", `
-      <section class="hero home-entry"><div class="hero-copy"><span class="entry-kicker">模型能力 · 接口协议 · 行为指纹</span><h1>你买的模型，<br>实际表现对得上吗？</h1><p class="sub">检查 API 的回答与协议表现。先看公开案例，也可以免填密钥，手动检测你正在用的模型。</p><div class="entry-actions"><a class="btn btn-primary" href="relay.html">${UI.icon("target")} 检查我的 API</a><a class="btn btn-ghost" href="examples.html">先看检测案例</a><a class="entry-text-link" href="trace.html?mode=manual">免填密钥，手动检测 →</a></div><p class="entry-footnote">API 检测使用你自己的额度；手动模式可在自己的客户端作答。</p></div>${UI.veridropCard()}</section>
+      <section class="hero home-entry"><div class="hero-copy"><span class="entry-kicker">模型能力 · 接口协议 · 行为指纹</span><h1>你买的模型，<br>实际表现对得上吗？</h1><p class="sub">检查 API 的回答与协议表现。先看公开案例，也可以免填密钥，手动检测你正在用的模型。</p><div class="entry-actions"><a class="btn btn-primary" href="relay.html">${UI.icon("target")} 检查我的 API</a><a class="btn btn-ghost" href="examples.html">先看检测案例</a><a class="entry-text-link" href="trace.html?mode=manual">免填密钥，手动检测 →</a></div><p class="entry-footnote">API 检测使用你自己的额度；手动模式可在自己的客户端作答。</p></div>${UI.sponsorCard()}</section>
       <div id="home-public-overview">${Pages.publicOverview()}</div>
       <section class="home-tools-layout"><div class="home-tools-main"><div class="section-intro"><h2>选择检测工具</h2><a href="guide.html">如何选择 →</a></div>
       ${featureGrid([
         { mark: "detect", title: "模型检测页", desc: "综合多项测试结果，评估模型是否存在降智问题。", href: "detect.html", cta: "进入检测 →", primary: true },
         { mark: "target", title: "模型指纹检测", desc: "自动检测或手动粘贴回答，对照指纹库查看最接近的候选。", href: "trace.html", cta: "开始检测 →" },
+        { mark: "relay", title: "Claude 环境检测", desc: "检查浏览器出口 IP、WebRTC 与 Claude 官方端点连接，生成脱敏排查报告。", href: "claude.html", cta: "检查网络 →" },
         { mark: "basic", title: "基础测试页", desc: "通过基础能力测试，评估模型的核心能力表现。", href: "basic.html", cta: "开始测试 →" },
         { mark: "candy", title: "糖果测试页", desc: "使用更具迷惑性的测试题目，识别模型是否出现降智。", href: "candy.html", cta: "开始测试 →" },
         { mark: "pelican", title: "鹈鹕骑车测试页", desc: "让模型写出一只鹈鹕骑自行车的 HTML，打开就能看到画面。", href: "pelican.html", cta: "开始测试 →" },
         { mark: "prompts", title: "提示词库", desc: "按分类查看评测提示词，可以复制，也可以用当前接口试跑。", href: "prompts.html", cta: "打开提示词库 →" },
         { mark: "works", title: "HTML 作品", desc: "公开的 HTML 作品目录。列表用静图，详情页再打开可玩页面。", href: "works.html", cta: "查看作品 →" },
-        { mark: "relay", title: "中转导航", desc: "去 API 中转导航站挑选接口，再回到这里填写地址和密钥。", href: "https://www.veridrop.cn", cta: "打开导航 →" }
-      ])}</div><aside class="home-utilities" aria-label="检测辅助信息"><section class="panel home-privacy" aria-labelledby="home-privacy-title"><h2 id="home-privacy-title">${UI.icon("info")} 密钥只留在当前浏览器</h2><div><p>接口密钥填写后，只保存在你正在用的这个浏览器里。这里不提供访客账号，也不会把你填写的个人密钥存到服务器。</p><p>写入浏览器之前，密钥会用 AES-GCM 加密。浏览器里留下的是密文，解开用的钥匙同样只在这台浏览器中，不会放进导出的报告。</p><p>开始测试时，页面在本地解开密钥，${UI.forwardNote()}转发时用一下，不另存一份。换一个浏览器、换一个网址，或清掉本站数据之后，需要重新填写。</p></div></section></aside></section>
+        { mark: "relay", title: "赞助位招租", desc: "面向 AI 服务与开发者展示品牌，欢迎联系赞助合作。", href: "cooperate.html", cta: "联系赞助 →" }
+      ])}</div><aside class="home-utilities" aria-label="检测辅助信息"><section class="panel home-privacy" aria-labelledby="home-privacy-title"><h2 id="home-privacy-title">${UI.icon("info")} 密钥只留在当前浏览器</h2><div><p>接口密钥填写后，只保存在你正在用的这个浏览器里。检测可免登录使用；邮箱账号与积分数据另按<a href="privacy.html">隐私政策</a>处理。本站不会把你填写的个人 API 密钥保存到业务数据库。</p><p>写入浏览器之前，密钥会用 AES-GCM 加密。浏览器里留下的是密文，解开用的钥匙同样只在这台浏览器中，不会放进导出的报告。</p><p>开始测试时，页面在本地解开密钥，${UI.forwardNote()}转发时用一下，不另存一份。换一个浏览器、换一个网址，或清掉本站数据之后，需要重新填写。</p></div></section></aside></section>
       <section class="grid-side">
         <article class="panel">
           <div class="panel-hd"><h3>${UI.icon("clock")} 最近使用</h3></div>
@@ -1083,23 +1136,29 @@ const Pages = {
   pelican() {
     ensureSelect("pel-model", defaultModelId());
     ensureSelect("pel-variant", "html2d");
-    const variantName = (task) => (DATA.pelicanModes.find((item) => item.id === task.pelicanMode) || {}).name || "—";
     const rows = Store.tasks().filter((item) => item.kind === "pelican").sort(byTime).slice(0, 6).map((task) => `<tr>
       <td>${task.createdAt}</td>
       <td>${UI.esc(task.modelName)}</td>
-      <td>${UI.esc(variantName(task))}</td>
+      <td>${UI.esc(cyclingRecordType(task))}</td>
       <td>${task.html ? "可预览" : (task.score == null ? "—" : "无作品")}</td>
       <td>${task.score == null ? UI.statusBadge(task.status) : `<span class="badge ${Engine.judge(task.score)}"><i></i>结构分 ${task.score}</span>`}</td>
       <td><div class="ops"><button class="btn btn-ghost btn-sm" type="button" data-action="open-task" data-id="${task.id}">${task.html ? "查看作品" : opLabel(task)}</button>${task.html ? `<button class="btn btn-ghost btn-sm" type="button" data-action="download-html" data-id="${task.id}">下载 HTML</button>` : ""}</div></td>
     </tr>`).join("") || `<tr><td colspan="6"><div class="empty">还没有鹈鹕骑车记录</div></td></tr>`;
     const back = `<a class="back-btn" href="index.html" aria-label="返回首页">${UI.icon("back")}</a>`;
     return UI.shell("pelican", `
-      ${hero({ back, title: "鹈鹕骑车测试页", sub: "让模型写一只正在骑自行车的鹈鹕，测完直接看画面，并下载 HTML。", bar: true })}
+      ${hero({ back, title: "鹈鹕骑车测试页", sub: '让模型写一只正在骑自行车的鹈鹕，测完直接看画面，并下载 HTML。 <a class="pelican-prompt-link" href="#pelican-prompt">查看提示词与实测作品 ↓</a>', bar: true })}
       ${Store.tasks().some((item) => item.kind === "pelican" && item.status === "done") ? "" : entryInvite()}
-      ${placeShare(latestReport((item) => item.kind === "pelican"), "分享最近一次鹈鹕骑车。有作品时，打开链接就能看到画面；海报二维码只放分数。链接里没有密钥。")}
+      ${placeShare(latestReport((item) => item.kind === "pelican" && !item.artSubject), "分享最近一次鹈鹕骑车。有作品时，打开链接就能看到画面；海报二维码只放分数。链接里没有密钥。")}
       <section class="grid-side">
         <article class="panel">
-          <div class="panel-hd"><h3>${UI.icon("doc")} 测试设置</h3></div>
+          <div class="panel-hd pelican-settings-head"><h3>${UI.icon("doc")} 测试设置</h3>
+            <label class="pelican-subject">测试题目
+              <select id="pel-subject">
+                <option value="pelican">鹈鹕骑车</option>
+                ${DATA.cyclingSubjects.map((item) => `<option value="${item.id}">${UI.esc(item.title)}</option>`).join("")}
+              </select>
+            </label>
+          </div>
           <div class="panel-bd">
             <div class="form-row" style="grid-template-columns: 1.4fr 1fr auto">
               ${UI.field("选择模型", UI.select("pel-model", Form.get("pel-model"), modelOptions()))}
@@ -1118,6 +1177,7 @@ const Pages = {
           </div>
         </article>
       </section>
+      <div id="pelican-prompt-slot"></div>
       <article class="panel mt16">
         <div class="panel-hd"><h3>${UI.icon("doc")} 测试记录</h3><span class="ops"><a class="more" href="works.html">HTML 作品列表 →</a><a class="more" href="records.html?kind=pelican">全部记录 →</a></span></div>
         <div class="table-wrap"><table class="grid">
@@ -1156,7 +1216,7 @@ const Pages = {
       ? `<div class="card"><div class="empty"><h3>没有匹配的作品</h3><p>换一个关键词或分类。</p></div></div>`
       : `<div class="card"><div class="empty"><h3>还没有 HTML 作品</h3><p>公开页面登记在 js/works.js。</p></div></div>`;
     return UI.shell("works", `
-      ${UI.veridropBanner()}
+      ${UI.sponsorBanner()}
       <div class="works-bar">
         <div class="works-intro">
           <span class="ico-box">${UI.icon("doc")}</span>
@@ -1428,7 +1488,7 @@ const Pages = {
           <td><input type="checkbox" data-compare value="${task.id}" ${task.status === "done" ? "" : "disabled"}></td>
           <td>${task.createdAt}</td>
           <td>${UI.esc(task.modelName)}</td>
-          <td>${task.pelicanMode ? UI.esc((DATA.pelicanModes.find((item) => item.id === task.pelicanMode) || {}).name || task.pelicanMode) : (task.rounds || Math.round((task.count || 0) / 4)) + " 轮"}</td>
+          <td>${task.pelicanMode ? UI.esc(cyclingRecordType(task)) : (task.rounds || Math.round((task.count || 0) / 4)) + " 轮"}</td>
           <td>${task.score == null ? "—" : task.score + "%"}</td>
           <td>${task.score == null ? UI.statusBadge(task.status) : UI.levelBadge(task.score, "pelican")}</td>
           <td><button class="btn btn-ghost btn-sm" type="button" data-action="open-task" data-id="${task.id}">${opLabel(task)}</button></td>
@@ -1519,7 +1579,7 @@ const Pages = {
         </article>
         <div class="stack">
           <article class="panel side-card"><div class="panel-hd"><h3>${UI.icon("chart")} 当前统计</h3></div><div class="panel-bd" id="live-side"></div></article>
-          ${task.pelicanMode ? `<article class="panel"><div class="panel-hd"><h3>${UI.icon("car")} 提示词</h3></div><div class="panel-bd"><p class="lead">${UI.esc((DATA.pelicanModes.find((item) => item.id === task.pelicanMode) || {}).prompt || "")}</p></div></article>` : ""}
+          ${task.pelicanMode ? `<article class="panel"><div class="panel-hd"><h3>${UI.icon("car")} 提示词</h3></div><div class="panel-bd"><p class="lead">${UI.esc(cyclingTest(task.pelicanMode, task.artSubject).prompt)}</p></div></article>` : ""}
         </div>
       </section>`);
   },
@@ -1617,7 +1677,7 @@ const Pages = {
           <p class="sub">从多维度设计提示词，全面评估大模型在理解、生成、推理等方面的表现。</p>
           <div class="accent"></div>
         </div>
-        ${UI.veridropCard()}
+        ${UI.sponsorCard()}
       </section>
       <div class="prompt-layout">
         ${promptSide()}
@@ -1629,9 +1689,26 @@ const Pages = {
       </div>`);
   },
   examples() { return Examples.page(); },
+  traceHistory() {
+    const { id } = qs();
+    const method = (result) => result.method === "manual" ? "手动检测" : "API 自动检测";
+    if (TraceShare.shared) return TraceShare.sharedPage();
+    const result = id ? Trace.historyResult(id) : null;
+    Poster.live = result ? Poster.fromTrace(result) : null;
+    return UI.shell("trace", `<div class="page-head relay-head">
+      <div><div class="crumb"><a href="trace.html">指纹检测</a> / ${id ? '<a href="trace-history.html">历史检测记录</a> / 详情' : "历史检测记录"}</div>
+      <h1>${id ? "指纹检测详情" : "指纹历史检测记录"}</h1>
+      <p>${result ? `${UI.esc(result.at || "")} · ${method(result)}` : id ? "" : `本浏览器保留最近 ${Trace.historyLimit} 条检测摘要。`}</p></div>
+      <a class="btn btn-ghost" href="${id ? "trace-history.html" : "trace.html"}">${id ? "返回历史记录" : "返回指纹检测"}</a>
+    </div>
+    ${result ? Trace.resultHtml(result, { history: true }) : id
+      ? '<section class="panel trace-history-empty"><p>这条记录在当前浏览器中已不存在。</p><a class="btn btn-primary" href="trace.html">开始指纹检测</a></section>'
+      : '<div id="trace-history-analysis"></div>'}`, { promo: false });
+  },
   trace() {
-    ensureSelect("trace-model", defaultModelId());
+    ensureSelect("trace-model", TRACE_DEFAULT_MODEL_ID);
     const traceModels = Trace.models();
+    const traceBank = Trace.referenceInfo();
     if (traceModels.length && !traceModels.some((model) => model.id === Form.get("trace-model"))) {
       Form.set("trace-model", traceModels[0].id);
     }
@@ -1643,34 +1720,61 @@ const Pages = {
     const shown = opened ? opened.view : remembered;
     const manualMode = qs().mode === "manual";
     return UI.shell("trace", `
-      ${UI.veridropBanner()}
+      ${UI.sponsorBanner()}
       <div class="page-head relay-head" data-share>
         <div>
           <div class="crumb"><a href="index.html">首页</a> / 指纹检测</div>
           <h1>模型指纹检测</h1>
-          <p>GPT、Claude 使用 ModelTrace 数字指纹；其他已覆盖版本使用单词分布参考比对。自动检测按模型版本选择方案，手动粘贴仅支持 ModelTrace。</p>
+          <p>数字指纹参考库覆盖 ${traceBank.models.length} 个模型，支持 API 自动检测与免填密钥的手动检测。比较 GPT、Claude、Gemini、DeepSeek、Qwen、Kimi、Grok 等模型的选数特征，查看库内最接近的候选。</p>
         </div>
         ${report ? Poster.buttons() : ""}
       </div>
-      <div class="trace-modes" role="group" aria-label="选择检测方式"><button class="${manualMode ? "" : "active"}" type="button" data-action="trace-mode" data-mode="api" aria-pressed="${!manualMode}"><strong>API 自动检测</strong><span>使用已配置的接口和密钥</span></button><button class="${manualMode ? "active" : ""}" type="button" data-action="trace-mode" data-mode="manual" aria-pressed="${manualMode}"><strong>手动检测 · 免填密钥</strong><span>复制题目，粘贴模型回答</span></button></div>
+      <div class="trace-method-heading" id="trace-method">
+        <h2 id="trace-method-title">检测方式</h2>
+        <a class="btn btn-ghost btn-sm" href="trace-history.html">${UI.icon("clock")} 历史检测记录 · 趋势图与报告对比 ${UI.icon("arrow")}</a>
+      </div>
+      <div class="trace-modes" role="group" aria-labelledby="trace-method-title"><button class="${manualMode ? "" : "active"}" type="button" data-action="trace-mode" data-mode="api" aria-pressed="${!manualMode}"><strong>API 自动检测</strong><span>使用已配置的接口和密钥</span></button><button class="${manualMode ? "active" : ""}" type="button" data-action="trace-mode" data-mode="manual" aria-pressed="${manualMode}"><strong>手动检测 · 免填密钥</strong><span>复制题目，粘贴模型回答</span></button></div>
       <article class="panel" id="trace-api" ${manualMode ? "hidden" : ""}>
         <div class="panel-bd">
           <div class="form-row" style="grid-template-columns: 1.4fr auto">
-            ${UI.field("选择模型", UI.select("trace-model", Form.get("trace-model"), modelOptions(traceModels)))}
+            ${UI.field("选择模型", UI.select("trace-model", Form.get("trace-model"), modelOptions(traceModels), Trace.modelLabel))}
             <div class="field"><span>&nbsp;</span><button class="btn btn-primary" type="button" data-action="start-trace">${UI.icon("play")} 开始检测</button></div>
           </div>
           ${apiHint()}
-          <p class="note">ModelTrace v6 覆盖 22 个 GPT / Claude 模型，目标 3 份有效回答，最多 6 次请求。DeepSeek Chat、Gemini 2.5 Flash、Qwen3 30B A3B Instruct 2507、Kimi K2、GLM 4.5、Llama 3.1 8B Instruct、Mistral Small 3.2 24B Instruct 使用示例基准参考比对，每轮 200 次短请求，另有最多 4 次参数探测。不同版本不混用，无基准版本不发送请求。示例不作正式身份判定。</p>
+          <p class="note">数字指纹目标为 3 份有效回答，最多 6 次请求；首次分析下载约 ${traceBank.downloadMB} MB 本站参考数据。置信度只在参考库内比较，不能证明模型真假。DeepSeek Chat、Gemini 2.5 Flash 等七个旧版本保留单词分布参考比对，每轮 200 次短请求，另有最多 4 次参数探测，仅作参考。无基准版本不发送请求。</p>
+          <p class="note">下拉列表仅展示参考库中的 ${traceBank.models.length} 个型号。请确认接口支持所选模型 ID；名称不同时可在接口设置中填写模型 ID 覆盖。</p>
+          <p class="note">参考库更新（${UI.esc(traceBank.builtAt || "未加载")}）：本站收录 ${traceBank.models.length} 个参考模型、${traceBank.families.length} 个家族，包含 ${traceBank.models.filter((model) => model.family === "gemini").length} 个 Gemini 型号。已补齐上游参考模型，并保留本站的两个盘古型号。本次新增 Gemini Helium（gemini-helium）。新增 360 份 GPT 高推理档参考回答。收齐 3 份有效回答后，会根据数字的先后顺序、跳幅和转向，对前 4 个候选重新排名。参考文件现约 ${traceBank.downloadMB} MB，原说明中的 5.8 MB 为旧版文件大小。</p>
         </div>
       </article>
+      <details class="panel trace-bank-card">
+        <summary><span class="trace-bank-icon" aria-hidden="true">${UI.icon("list")}</span><span class="trace-bank-heading">查看 ${traceBank.models.length} 个参考模型与数据来源</span><span class="trace-bank-total" aria-hidden="true">${traceBank.models.length} 个模型</span><span class="trace-bank-toggle" aria-hidden="true">${UI.icon("chevron")}</span></summary>
+        <div class="trace-bank-body">
+          <p class="trace-bank-source">来源：<a href="https://github.com/Ikaleio/dubias" target="_blank" rel="noopener noreferrer">lm-detector / dubias</a>（MIT），部分原始数据来自 ModelTrace。<a href="vendor/lm-detector/NOTICE.txt" target="_blank" rel="noopener noreferrer">来源与许可</a>。参考库日期：${UI.esc(traceBank.builtAt || "未加载")}。</p>
+          <div class="trace-bank-models" role="list" tabindex="0" aria-label="参考模型列表">${traceBank.models.map((model) => `<span class="trace-bank-model" role="listitem">${Trace.modelLabel(model.display_name, model.id)}</span>`).join('<span class="trace-bank-divider" aria-hidden="true"> / </span>')}</div>
+          <p class="note trace-bank-limits">共 ${traceBank.families.length} 个家族：${traceBank.families.map((family) => UI.esc(family)).join("、")}。同家族相近版本容易混淆；未收录型号也可能得到最近候选。GPT-6 Astra / GPT-6.1 Sol 为上游合并参考项，不区分这两个版本。</p>
+        </div>
+      </details>
       <article class="panel" id="trace-manual" ${manualMode ? "" : "hidden"}>${Trace.manualHtml()}</article>
       <div id="trace-live" aria-live="polite"></div>
       <div id="trace-result">${shown && typeof Trace !== "undefined" ? Trace.resultHtml(shown) : ""}</div>`);
   },
   mount: {
-    relays() { RelayDirectory.mountArtworkPreviews(); if (typeof ArtworkVotes !== "undefined") ArtworkVotes.mount(); if (typeof RelayStability !== "undefined") RelayStability.mount(); },
+    traceHistory() {
+      if (TraceShare.shared?.kind === "trend") return TraceHistory.bindShared(TraceShare.shared.points);
+      if (TraceShare.shared) return;
+      const analysis = document.getElementById("trace-history-analysis");
+      if (analysis) TraceHistory.mount(analysis, Trace.historyRecords());
+    },
+    relays() {
+      RelayDirectory.mountArtworkPreviews();
+      if (typeof ArtworkVotes !== "undefined") ArtworkVotes.mount();
+      if (typeof RelayStability !== "undefined") RelayStability.mount();
+      if (["#daily-reports", "#relay-stations"].includes(location.hash)) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    },
     examples() { Examples.mount(); },
-    home() { if (typeof Official !== "undefined") Official.load(false); },
+    home() {
+      if (typeof Official !== "undefined") Official.load(false);
+    },
     relay() {
       if (location.hash.indexOf("preview=1") < 0 || typeof Poster === "undefined") return;
       const report = Poster.current();
@@ -1764,7 +1868,7 @@ const Pages = {
         if (!current || current.status !== "running") return;
         if (current.pelicanMode && !current.html) {
           if (App.paused) return;
-          const mode = DATA.pelicanModes.find((item) => item.id === current.pelicanMode) || DATA.pelicanModes[1];
+          const mode = cyclingTest(current.pelicanMode, current.artSubject);
           App.phase = "think";
           App.runError = "";
           App.generationProgress = "正在连接，单次最长等待 30 分钟。";
@@ -1868,7 +1972,10 @@ const Pages = {
       App.liveLoop = liveLoop;
       if (task.source === "live" || Store.task(id).source === "live") {
         paint();
-        liveLoop();
+        if (typeof TestUsage !== "undefined" && task.status === "running" && task.usageRun)
+          TestUsage.start(task.kind, task.usageRun);
+        if(typeof MemberRewards!=="undefined")MemberRewards.begin(id,task.kind,task.kind==="pelican"?1:Math.max(3,task.items.length)).then(()=>{if(App.runToken===token)liveLoop();});
+        else liveLoop();
         return;
       }
       const tick = () => {
@@ -1978,7 +2085,8 @@ function showTraceResult(payload) {
   if (typeof Poster !== "undefined") {
     Poster.live = Poster.fromTrace(payload);
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-    Poster.ensureButtons();
+    if (Poster.live) Poster.ensureButtons();
+    else document.querySelectorAll("[data-share] .share-actions").forEach((node) => node.remove());
   }
 }
 Actions["trace-mode"] = (el) => {
@@ -2060,7 +2168,12 @@ Actions["start-trace"] = async (el) => {
     </div></article>`;
   };
   try {
-    const payload = await Trace.run(Form.get("trace-model", defaultModelId()), paint);
+    const rewardTask="trace_"+crypto.randomUUID();
+    if (typeof TestUsage !== "undefined") TestUsage.start("trace_api", rewardTask.slice(6));
+    const modelId = Form.get("trace-model", TRACE_DEFAULT_MODEL_ID);
+    if(typeof MemberRewards!=="undefined")await MemberRewards.begin(rewardTask,"trace",Trace.isTokenReference(Store.api().modelOverride||modelId)?200:3);
+    const payload = await Trace.run(modelId, paint);
+    if(typeof MemberRewards!=="undefined"&&payload.used_outputs>0)await MemberRewards.finish(rewardTask);
     if (live) live.innerHTML = "";
     showTraceResult(payload);
     UI.toast("指纹检测完成");
@@ -2072,14 +2185,16 @@ Actions["start-trace"] = async (el) => {
     el.innerHTML = old;
   }
 };
-Actions["share-poster"] = () => {
+Actions["share-poster"] = (el) => {
   const report = typeof Poster === "undefined" ? null : Poster.current();
   if (!report) { UI.toast("还没有可分享的检测结果"); return; }
+  if (typeof TraceShare !== "undefined" && ["trace", "trend"].includes(report.kind)) return TraceShare.share(report, true, el);
   Poster.open(report);
 };
-Actions["share-link"] = () => {
+Actions["share-link"] = (el) => {
   const report = typeof Poster === "undefined" ? null : Poster.current();
   if (!report) { UI.toast("还没有可分享的检测结果"); return; }
+  if (typeof TraceShare !== "undefined" && ["trace", "trend"].includes(report.kind)) return TraceShare.share(report, false, el);
   Poster.copy(report);
 };
 Actions["start-basic-probe"] = async (el) => {
@@ -2089,7 +2204,11 @@ Actions["start-basic-probe"] = async (el) => {
   const old = el.innerHTML;
   el.textContent = "测试中…";
   try {
+    const rewardTask="basic_"+crypto.randomUUID();
+    if (typeof TestUsage !== "undefined") TestUsage.start("relay", rewardTask.slice(6));
+    if(typeof MemberRewards!=="undefined")await MemberRewards.begin(rewardTask,"basic");
     await Probe.run(Form.get("basic-model", defaultModelId()));
+    if(typeof MemberRewards!=="undefined")await MemberRewards.finish(rewardTask);
     UI.toast("基础测试完成");
   } catch (error) {
     if (error.code !== "billing") throw error;
@@ -2107,7 +2226,7 @@ Actions["retry-probe"] = () => {
   if (button && !button.disabled) button.click();
 };
 Actions["start-candy"] = () => launchTask("candy", { modelId: Form.get("candy-model", defaultModelId()), count: Number(Form.get("candy-count", "20")), difficulty: Form.get("candy-diff", "medium"), rounds: 5 });
-Actions["start-pelican"] = () => launchTask("pelican", { modelId: Form.get("pel-model", defaultModelId()), variant: Form.get("pel-variant", "html2d"), count: 1, difficulty: "medium", rounds: 1 });
+Actions["start-pelican"] = () => launchTask("pelican", { modelId: Form.get("pel-model", defaultModelId()), variant: Form.get("pel-variant", "html2d"), artSubject: document.getElementById("pel-subject").value, count: 1, difficulty: "medium", rounds: 1 });
 Actions["start-setup"] = (el) => {
   const type = el.dataset.type;
   const pendingId = el.dataset.id;
@@ -2172,7 +2291,7 @@ Actions.more = (el, event) => {
 Actions.rerun = (el) => {
   const task = Store.task(el.dataset.id);
   if (!task) return;
-  launchTask(task.kind, { modelId: task.modelId, variant: task.pelicanMode || "html2d", count: task.kind === "pelican" ? 1 : task.count, difficulty: task.difficulty, rounds: task.pelicanMode ? 1 : (task.rounds || 5) });
+  launchTask(task.kind, { modelId: task.modelId, variant: task.pelicanMode || "html2d", artSubject: task.artSubject, count: task.kind === "pelican" ? 1 : task.count, difficulty: task.difficulty, rounds: task.pelicanMode ? 1 : (task.rounds || 5) });
 };
 Actions.export = (el) => {
   const task = Store.task(el.dataset.id);
@@ -2252,17 +2371,9 @@ function artworkFileName(report) {
   return (name || "pelican") + ".html";
 }
 Actions["open-shared-html"] = () => {
-  const report = sharedArtwork();
-  if (!report) { UI.toast("这次没有可打开的作品"); return; }
-  const url = URL.createObjectURL(new Blob([report.html], { type: "text/html;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.target = "_blank";
-  link.rel = "noopener";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  const url = new URL(location.href);
+  url.searchParams.set("view", "artwork");
+  window.open(url.href, "_blank", "noopener,noreferrer");
 };
 Actions["download-shared-html"] = () => {
   const report = sharedArtwork();
@@ -2320,66 +2431,184 @@ Actions["show-qq"] = () => {
   document.body.appendChild(mask);
   mask.querySelector(".qq-close")?.focus();
 };
+function checkApiChange() {
+  if (App.changingApi) throw new Error("正在切换接口，请稍候");
+  if (App.traceBusy || document.querySelector('[data-action="start-basic-probe"]:disabled') ||
+      (App.page === "run" && Store.task(qs().id)?.status === "running" && !App.runError)) {
+    throw new Error("正在检测，请等本次检测结束后再切换接口。");
+  }
+}
+
+async function changeApi(update, message) {
+  checkApiChange();
+  App.changingApi = true;
+  const configured = !!Store.api().apiKey;
+  try {
+    await update();
+  } finally {
+    App.changingApi = false;
+  }
+  const controls = document.getElementById("api-controls");
+  if (controls) controls.innerHTML = UI.apiControls();
+  document.querySelectorAll("[data-api-hint]").forEach(node => { node.outerHTML = apiHint(); });
+  if (configured !== !!Store.api().apiKey && (App.page === "detect" || App.page === "run")) App.refresh();
+  UI.toast(message + (Store.apiProfiles().find(item => item.active)?.name || ""));
+}
+
+Actions["switch-api"] = async (select) => {
+  const id = select.value;
+  select.disabled = true;
+  try {
+    await changeApi(() => Store.selectApi(id), "已切换到 ");
+    document.getElementById("api-switch")?.focus({ preventScroll: true });
+  } catch (error) {
+    select.value = Store.apiProfiles().find(item => item.active)?.id || "";
+    select.disabled = false;
+    UI.toast(error.message);
+  }
+};
+
 Actions["open-api"] = () => {
-  const cfg = Store.api();
+  const profiles = Store.apiProfiles();
+  const active = profiles.find(item => item.active);
   document.querySelector(".modal-mask")?.remove();
   const mask = document.createElement("div");
-  mask.className = "modal-mask";
-  mask.innerHTML = `<div class="modal wide" role="dialog" aria-modal="true">
-    <h3>接口设置</h3>
-    <p>填写 OpenAI 兼容接口。${UI.forwardNote()}模型 ID 会作为 model 发送。密钥会加密后只留在当前浏览器，本站不会在后台保存你填写的个人密钥。</p>
-    <div class="api-grid">
-      <label class="field"><span>接口地址</span><input class="text-input" id="api-url" placeholder="https://api.openai.com/v1" value="${UI.esc(cfg.baseUrl)}"></label>
-      <label class="field"><span>密钥</span><input class="text-input" id="api-key" type="password" autocomplete="off" placeholder="sk-..." value="${UI.esc(cfg.apiKey)}"></label>
-      <label class="field"><span>模型 ID 覆盖（可选）</span><input class="text-input" id="api-model" placeholder="留空则用测试页选中的模型" value="${UI.esc(cfg.modelOverride)}"></label>
-      <div class="form-error" id="api-error"></div>
+  mask.className = "modal-mask api-mask";
+  mask.innerHTML = `<div class="modal wide api-dialog" role="dialog" aria-modal="true" aria-labelledby="api-title">
+    <div class="api-title">${UI.icon("sliders")}<h3 id="api-title">接口设置</h3>
+      <button type="button" class="api-close" data-modal="cancel" aria-label="关闭">${UI.icon("close")}</button>
     </div>
+    ${profiles.length ? `<div class="api-picker">
+      ${UI.apiMenu(profiles)}
+      <button type="button" class="btn btn-ghost btn-sm" id="api-add">${UI.icon("plus")}新增接口</button>
+    </div>` : ""}
+    <div class="api-grid">
+      <label class="field"><span>接口名称（可选）</span><input class="text-input" id="api-name" maxlength="60" autocomplete="off" placeholder="留空则使用接口域名"></label>
+      <label class="field"><span>接口地址</span><input class="text-input" id="api-url" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1"></label>
+      <label class="field"><span>密钥</span><input class="text-input" id="api-key" type="password" autocomplete="new-password" placeholder="sk-..."></label>
+      <label class="field"><span>模型 ID 覆盖（可选）</span><input class="text-input" id="api-model" autocomplete="off" placeholder="留空则用测试页选中的模型"></label>
+    </div>
+    <p>填写 OpenAI 兼容接口。${UI.forwardNote()}调用时，本站转发服务会接触当次密钥、测试请求和响应，并发送给你填写的接口；接口可能位于境外、产生费用并按其政策留存。个人密钥在当前浏览器加密保存，不保存到本站业务数据库。<a href="privacy.html#data" target="_blank" rel="noopener noreferrer">查看隐私政策</a>；<a href="privacy.html#preferences" target="_blank" rel="noopener noreferrer">清除本机配置与记录</a>。保存配置本身不发起模型调用。</p>
+    <div class="form-error" id="api-error" role="status"></div>
     <div class="modal-actions">
+      <button type="button" class="api-delete" id="api-delete" aria-label="删除这套接口" title="删除这套接口">${UI.icon("trash")}</button>
       <button type="button" class="btn btn-ghost btn-sm" data-action="test-api">测试连接</button>
       <button type="button" class="btn btn-ghost btn-sm" data-modal="cancel">取消</button>
-      <button type="button" class="btn btn-primary btn-sm" data-action="save-api">保存</button>
+      <button type="button" class="btn btn-primary btn-sm" data-action="save-api">保存并使用</button>
     </div>
   </div>`;
+  const picker = mask.querySelector("#api-profile");
+  const add = mask.querySelector("#api-add");
+  const remove = mask.querySelector("#api-delete");
+  const error = mask.querySelector("#api-error");
+  const key = mask.querySelector("#api-key");
+  let editing;
+  let dirty = false;
+  function fill(profile) {
+    if (dirty && !window.confirm("放弃尚未保存的修改，切换到另一套接口？")) {
+      if (picker) picker.value = editing?.id || "";
+      return;
+    }
+    editing = profile;
+    dirty = false;
+    if (picker) {
+      picker.value = profile?.id || "";
+      const selected = profile?.name || "新增接口";
+      picker.querySelector("span").textContent = selected;
+      picker.title = profile ? "已保存的接口 · " + selected : selected;
+      picker.setAttribute("aria-label", picker.title);
+      picker.nextElementSibling.querySelectorAll("[data-api-value]").forEach(option => {
+        option.setAttribute("aria-checked", String(option.dataset.apiValue === picker.value));
+      });
+    }
+    if (add) add.disabled = !profile;
+    remove.hidden = !profile;
+    mask.querySelector("#api-name").value = profile?.name || "";
+    mask.querySelector("#api-url").value = profile?.baseUrl || "";
+    mask.querySelector("#api-model").value = profile?.modelOverride || "";
+    key.value = "";
+    key.placeholder = profile ? "已保存，留空沿用原密钥" : "sk-...";
+    error.classList.remove("api-success");
+    error.textContent = profile?.active && !Store.api().apiKey ? "无法读取这套接口的密钥，请重新填写。" : "";
+  }
+  picker?.addEventListener("change", () => fill(profiles.find(item => item.id === picker.value)));
+  add?.addEventListener("click", () => {
+    fill(null);
+    if (!editing) mask.querySelector("#api-name").focus();
+  });
+  remove.addEventListener("click", async () => {
+    error.classList.remove("api-success");
+    const next = profiles.find(item => item.id !== editing.id);
+    const hint = editing.active && next ? "删除后将切换到「" + next.name + "」。" : "";
+    if (!window.confirm("确定删除「" + editing.name + "」及其本地密钥？" + hint)) return;
+    try {
+      await changeApi(() => Store.removeApi(editing.id), "接口已删除" + (next ? "，当前使用 " : ""));
+      mask.remove();
+    } catch (err) { error.textContent = err.message; }
+  });
+  mask.querySelector(".api-grid").addEventListener("input", () => {
+    dirty = true;
+    error.classList.remove("api-success");
+    error.textContent = "";
+  });
   mask.addEventListener("click", (event) => {
     if (event.target === mask || event.target.closest("[data-modal='cancel']")) mask.remove();
   });
+  fill(active);
   document.body.appendChild(mask);
-  document.getElementById("api-url")?.focus();
+  (picker || mask.querySelector("#api-url")).focus();
 };
-Actions["save-api"] = async () => {
-  const baseUrl = document.getElementById("api-url").value.trim();
-  const apiKey = document.getElementById("api-key").value.trim();
-  const modelOverride = document.getElementById("api-model").value.trim();
+
+function apiDraft() {
+  return {
+    id: document.getElementById("api-profile")?.value || "",
+    name: document.getElementById("api-name").value.trim(),
+    baseUrl: document.getElementById("api-url").value.trim(),
+    apiKey: document.getElementById("api-key").value.trim(),
+    modelOverride: document.getElementById("api-model").value.trim()
+  };
+}
+
+Actions["save-api"] = async (el) => {
   const error = document.getElementById("api-error");
-  if (!/^https?:\/\//i.test(baseUrl)) { error.textContent = "接口地址需要以 http:// 或 https:// 开头"; return; }
-  if (!apiKey) { error.textContent = "请填写密钥"; return; }
+  error.classList.remove("api-success");
+  el.disabled = true;
   try {
-    await Store.saveApi({ baseUrl, apiKey, modelOverride });
+    await changeApi(() => Store.saveApi(apiDraft()), "已保存并使用 ");
+    el.closest(".modal-mask")?.remove();
   } catch (err) {
-    error.textContent = err.message || "密钥没能加密保存";
-    return;
+    error.textContent = err.name === "QuotaExceededError"
+      ? "浏览器存储空间不足，接口配置未保存。请先释放本机磁盘空间，再重试保存。"
+      : err.name === "Error" ? err.message : "接口配置未能在本机加密保存：" + (err.message || "密钥没能加密保存") + " 请检查本机磁盘空间或浏览器存储权限后重试。";
+    el.disabled = false;
   }
-  document.querySelector(".modal-mask")?.remove();
-  UI.toast("接口已保存");
-  App.refresh();
 };
 Actions["test-api"] = async (el) => {
   const error = document.getElementById("api-error");
   el.disabled = true;
+  error.classList.remove("api-success");
   error.textContent = "正在测试连接…";
   try {
+    const cfg = await Store.resolveApi(apiDraft());
+    const modelFields = { trace: "trace-model", detect: "detect-model", basic: "basic-model", relay: "basic-model", candy: "candy-model", pelican: "pel-model", setup: "setup-model" };
+    const field = modelFields[App.page];
+    const selectedModel = field ? Form.get(field, defaultModelId()) : defaultModelId();
     const content = await Api.complete({
-      baseUrl: document.getElementById("api-url").value,
-      apiKey: document.getElementById("api-key").value,
-      model: document.getElementById("api-model").value.trim() || defaultModelId(),
+      baseUrl: cfg.baseUrl,
+      apiKey: cfg.apiKey,
+      model: cfg.modelOverride || selectedModel,
       system: "只回复 OK",
       user: "回复 OK"
     });
-    error.textContent = "连接成功：" + content.slice(0, 80);
+    if (error.textContent === "正在测试连接…") {
+      error.classList.add("api-success");
+      error.textContent = "连接成功：" + content.slice(0, 80);
+    }
   } catch (err) {
-    error.textContent = err.message;
+    if (error.textContent === "正在测试连接…") error.textContent = err.message;
+  } finally {
+    el.disabled = false;
   }
-  el.disabled = false;
 };
 Actions["start-suite"] = () => {
   if (App.suiteStarting) return;
@@ -2479,7 +2708,7 @@ Actions["prompt-open"] = (el) => {
     <p class="prompt-meta">${UI.esc(promptCatLabel(item.category))} · ${UI.esc(promptDiffLabel(item.difficulty))} · ${UI.esc(promptModelLabel(item.model))}</p>
     <pre class="prompt-text">${UI.esc(item.prompt)}</pre>
     <p class="note">核对要点：${UI.esc(item.check)} 试跑只把这段文字发给你自己的接口，不计入检测分数。当前模型 ${UI.esc(model)}。</p>
-    ${item.href ? `<p><a href="${UI.esc(item.href)}">${item.category === "candy" ? "去糖果测试" : item.category === "html" ? "打开对应页面" : "打开相关页面"}</a></p>` : ""}
+    ${item.href ? `<p><a href="${UI.esc(item.href)}">${UI.esc(item.linkLabel || (item.category === "candy" ? "去糖果测试" : item.category === "html" ? "打开对应页面" : "打开相关页面"))}</a></p>` : ""}
     <div class="prompt-reply" id="prompt-reply">试跑结果会出现在这里。</div>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost btn-sm" data-action="prompt-copy" data-id="${UI.esc(item.id)}">复制提示词</button>
@@ -2517,6 +2746,7 @@ Actions["prompt-run"] = async (el) => {
     return;
   }
   el.disabled = true;
+  el.parentElement.querySelector("[data-save-motion]")?.remove();
   reply.textContent = "正在请求…";
   try {
     const content = await Api.complete({
@@ -2528,6 +2758,24 @@ Actions["prompt-run"] = async (el) => {
       long: item.category === "html"
     });
     reply.textContent = content || "接口没有返回文字。";
+    if (item.tags.includes("动作观察") && content) {
+      const html = Api.extractArtwork(content);
+      if (html) {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "btn btn-ghost btn-sm";
+        save.dataset.saveMotion = "";
+        save.textContent = "下载模型生成的 HTML";
+        save.onclick = () => {
+          const file = document.createElement("a");
+          file.href = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
+          file.download = item.id + "-api.html";
+          file.click();
+          setTimeout(() => URL.revokeObjectURL(file.href), 1000);
+        };
+        el.after(save);
+      }
+    }
   } catch (err) {
     reply.textContent = err.message || "请求失败";
   }

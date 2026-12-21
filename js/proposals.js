@@ -203,5 +203,5 @@ const Proposals = (() => {
   return { mount };
 })();
 
-Pages.proposals = () => UI.shell("proposals", `<div id="proposal-root"><section class="proposal-hero"><div><p class="proposal-eyebrow">${UI.icon("chat")}社区共建 · 下一站，由你提名</p><h1>收录提案</h1><p>想看哪家中转站？提名、支持、聊聊想测的模型，一起把下一站选出来。</p>${new URLSearchParams(location.search).has("id") ? "" : '<button type="button" class="btn btn-primary btn-sm" data-proposal-action="submit-focus">＋ 提交提案</button>'}</div>${UI.veridropCard()}</section><div id="proposal-content" aria-live="polite"><div class="proposal-empty">正在加载收录提案…</div></div></div>`, { officialTicker: true });
+Pages.proposals = () => UI.shell("proposals", `<div id="proposal-root"><section class="proposal-hero"><div><p class="proposal-eyebrow">${UI.icon("chat")}社区共建 · 下一站，由你提名</p><h1>收录提案</h1><p>想看哪家中转站？提名、支持、聊聊想测的模型，一起把下一站选出来。</p>${new URLSearchParams(location.search).has("id") ? "" : '<button type="button" class="btn btn-primary btn-sm" data-proposal-action="submit-focus">＋ 提交提案</button>'}</div>${UI.sponsorCard()}</section><div id="proposal-content" aria-live="polite"><div class="proposal-empty">正在加载收录提案…</div></div></div>`, { officialTicker: true });
 Pages.mount.proposals = Proposals.mount;
