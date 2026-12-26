@@ -81,7 +81,7 @@ const MemberCenter = (() => {
     window.addEventListener('pageshow',()=>returnVisit());
   }
   function page(login=false) {
-    return UI.shell('points',`<section class="mc-page-head"><div class="crumb"><a href="index.html">首页</a><span>/</span>${login?'邮箱登录':'积分兑奖'}</div><h1>${login?'欢迎回来，继续探索':'积分兑奖'}</h1><p>${login?'邮箱验证码登录，第一次验证即注册。':'每天来看看，攒下积分，把喜欢的好礼带回去。'}</p></section><div id="member-center" data-login="${login}" aria-busy="true"><div class="mc-loading" role="status">${icon('spark')}正在准备你的${login?'登录入口':'积分兑奖'}…</div></div>`,{promo:false});
+    return UI.shell('points',`<section class="mc-page-head"><div class="crumb"><a href="index.html">首页</a><span>/</span>${login?'会员登录':'积分兑奖'}</div><h1>${login?'欢迎回来，继续探索':'积分兑奖'}</h1><p>${login?'首次登录即注册，检测工具可免登录使用。':'每天来看看，攒下积分，把喜欢的好礼带回去。'}</p></section><div id="member-center" data-login="${login}" aria-busy="true"><div class="mc-loading" role="status">${icon('spark')}正在准备你的${login?'登录入口':'积分兑奖'}…</div></div>`,{promo:false});
   }
   async function load() {
     [state.auth,state.catalog]=await Promise.all([api('session'),api('catalog')]);
@@ -92,9 +92,40 @@ const MemberCenter = (() => {
     element.textContent=message;element.className='toast'+(error?' error':'');element.hidden=false;
     clearTimeout(state.toastTimer);state.toastTimer=setTimeout(()=>{element.hidden=true;},4500);
   }
+  function linuxButton(bind=false) {
+    const available=state.catalog.linuxsb;
+    return `<button class="mc-btn mc-sb-btn" data-mc="${bind?'sb-bind':'sb-login'}" type="button" ${available?'':'disabled'}>
+      <img class="mc-sb-badge" src="assets/linuxsb.svg" width="24" height="24" alt="">${bind?'绑定 Linux.SB':'使用 Linux.SB 登录'}${available?icon('arrow'):'<small>暂未开放</small>'}</button>`;
+  }
+  function linuxProfile() {
+    const link=state.center.linuxsb;
+    return `<div class="mc-sb-profile"><div><strong>Linux.SB</strong><p>${link?E(link.nickname||'论坛账号'):'绑定后可用论坛账号登录，积分和记录保留在当前账号。'}</p></div>
+      ${link?'<span class="mc-sb-linked">已绑定</span>':linuxButton(true)}</div>`;
+  }
+  async function startLinux(bind,button) {
+    if(bind&&!window.confirm('确认将 Linux.SB 绑定到当前 ModelTool 账号？绑定后可以直接用论坛账号登录。'))return;
+    button.disabled=true;
+    try {
+      const next=UI.safeNext(new URLSearchParams(location.search).get('next')||'points.html');
+      const data=await api('oauth/linuxsb/start','POST',{action:bind?'bind':'login',invite_code:bind?'':inviteCode(),next});
+      location.assign(data.url);
+    }catch(error){button.disabled=false;throw error;}
+  }
+  function linuxResult() {
+    const url=new URL(location.href), code=url.searchParams.get('sb');
+    const messages=new Map([['bound','Linux.SB 绑定成功'],['cancelled','已取消 Linux.SB 授权'],['expired','授权已失效，请重新发起'],
+      ['conflict','该账号已有绑定或身份冲突，未合并账号。请使用原登录方式。'],['disabled','账号已停用，请联系管理员'],['failed','Linux.SB 授权未完成，请稍后重试']]);
+    if(!messages.has(code))return;
+    url.searchParams.delete('sb');
+    history.replaceState(history.state,'',url);
+    if(logged()&&document.getElementById('member-center').dataset.login==='false')state.tab='profile';
+    if(code==='bound'&&!state.center?.linuxsb)return;
+    toast(messages.get(code),!['bound','cancelled'].includes(code));
+  }
   function profile() {
     const member=state.center?.member;
-    return `<aside class="mc-sidebar"><div class="mc-profile"><span class="mc-avatar">${member?E(member.name.slice(-2)):icon('coin')}</span><strong>${member?E(member.name):'你的探索小金库'}</strong><small>${member?E(member.email):'登录后开启积分之旅'}</small><span class="mc-balance-label">可用积分</span><b class="mc-balance">${member?format(member.balance):'—'}<small>积分</small></b>${member?`<div class="mc-account-stats"><span>累计获得<b>${format(state.center.earned)}</b></span><span>累计使用<b>${format(state.center.spent)}</b></span></div>`:`<a class="mc-btn mc-primary" href="${loginURL()}">登录 / 注册 ${icon('arrow')}</a>`}</div><nav class="mc-side-nav" aria-label="积分兑奖菜单">${[['overview','gift','积分首页'],['lottery','spark','积分抽奖'],['ledger','list','积分明细'],['orders','calendar','兑换记录'],['invite','mail','邀请好友'],['profile','lock','个人资料']].map(([key,symbol,label])=>key==='lottery'?`<a class="mc-side-lottery" href="lottery.html">${icon(symbol)}${label}<span>↗</span></a>`:`<button type="button" data-mc-tab="${key}" aria-current="${state.tab===key?'page':'false'}">${icon(symbol)}${label}<span>›</span></button>`).join('')}</nav><p class="mc-side-note">${icon('lock')}积分跟随账号保存</p>${member?'<button class="mc-logout" type="button" data-mc="logout">退出登录</button>':''}</aside>`;
+    const picture=state.center?.linuxsb?.picture;
+    return `<aside class="mc-sidebar"><div class="mc-profile"><span class="mc-avatar">${member?E(member.name.slice(-2)):icon('coin')}${picture?`<img src="${E(picture)}" referrerpolicy="no-referrer" alt="" hidden>`:''}</span><strong>${member?E(member.name):'你的探索小金库'}</strong><small>${member?E(member.email):'登录后开启积分之旅'}</small><span class="mc-balance-label">可用积分</span><b class="mc-balance">${member?format(member.balance):'—'}<small>积分</small></b>${member?`<div class="mc-account-stats"><span>累计获得<b>${format(state.center.earned)}</b></span><span>累计使用<b>${format(state.center.spent)}</b></span></div>`:`<a class="mc-btn mc-primary" href="${loginURL()}">登录 / 注册 ${icon('arrow')}</a>`}</div><nav class="mc-side-nav" aria-label="积分兑奖菜单">${[['overview','gift','积分首页'],['lottery','spark','积分抽奖'],['ledger','list','积分明细'],['orders','calendar','兑换记录'],['invite','mail','邀请好友'],['profile','lock','个人资料']].map(([key,symbol,label])=>key==='lottery'?`<a class="mc-side-lottery" href="lottery.html">${icon(symbol)}${label}<span>↗</span></a>`:`<button type="button" data-mc-tab="${key}" aria-current="${state.tab===key?'page':'false'}">${icon(symbol)}${label}<span>›</span></button>`).join('')}</nav><p class="mc-side-note">${icon('lock')}积分跟随账号保存</p>${member?'<button class="mc-logout" type="button" data-mc="logout">退出登录</button>':''}</aside>`;
   }
   function hero() {
     return `<section class="mc-hero"><div><span class="mc-eyebrow">MODELTOOL REWARDS</span><h2>好奇心，也有回礼。</h2><p>签到积攒小确幸，解锁你的下一份惊喜。</p><a href="#mc-shop" class="mc-hero-link">去看看有什么好礼 ${icon('arrow')}</a></div><div class="mc-hero-art" aria-hidden="true"><span class="mc-orbit"></span><span class="mc-coin mc-coin-small">✦</span><span class="mc-gift-box">${icon('gift')}</span><span class="mc-coin mc-coin-main">✦</span><i class="mc-spark-one">✧</i><i class="mc-spark-two">✦</i></div></section>`;
@@ -123,7 +154,7 @@ const MemberCenter = (() => {
     const item=(symbol,title,points,note,action,done=false)=>`<article><span class="mc-task-icon">${icon(symbol)}</span><div><h3>${title} <b>+${points}</b></h3><p>${note}</p></div>${done?`<span class="mc-done">${icon('check')}已完成</span>`:action}</article>`;
     const button=(action,text)=>`<button class="mc-link" type="button" data-mc="${action}">${text} →</button>`;
     return `<section class="mc-panel"><div class="mc-section-head"><div><span class="mc-section-kicker">探索，也有收获</span><h2>赚取积分</h2></div><span class="mc-subtle">每日任务按北京时间更新</span></div><div class="mc-tasks mc-earn-tasks">`
-      +item('mail','新朋友见面礼',r.welcome_points,'首次验证邮箱，自动领取。',`<a class="mc-link" href="${loginURL()}">去领取 →</a>`,logged())
+      +item('mail','新朋友见面礼',r.welcome_points,'首次注册，自动领取。',`<a class="mc-link" href="${loginURL()}">去领取 →</a>`,logged())
       +item('calendar','每天来签到',r.checkin_points,'每天领取一次。',button('checkin','去签到'),state.center?.checked_in)
       +(r.test_points?item('list','完成一次测试',r.test_points,`使用接口完成测试 · 今日 ${p.test||0}/${r.test_daily_limit}。`,`<a class="mc-link" href="basic.html">去测试 →</a>`,(p.test||0)>=r.test_daily_limit):'')
       +(r.profile_points?item('lock','完善个人资料',r.profile_points,'首次填写昵称和简介，领取一次。',button('profile','去完善'),state.center?.profile_rewarded):'')
@@ -135,14 +166,14 @@ const MemberCenter = (() => {
   }
   function invitePage(){
     const r=state.catalog.rules,c=state.center,link=new URL('login.html?invite='+encodeURIComponent(c.invite_code),location.href).href;
-    return `<section class="mc-panel mc-invite"><span class="mc-section-kicker">和朋友一起探索</span><h2>邀请好友，每位 +${r.invite_points} 积分</h2><p>好友通过你的专属链接首次验证邮箱注册，奖励自动存入你的账号。每天最多奖励 ${r.invite_daily_limit} 位，已有账号登录不计入邀请。</p><div class="mc-invite-stats"><span>成功邀请<b>${format(c.invite_total)}<small> 人</small></b></span><span>邀请获得<b>${format(c.invite_earned)}<small> 积分</small></b></span></div><label for="mc-invite-link">你的专属邀请链接</label><div class="mc-invite-link"><input id="mc-invite-link" readonly value="${E(link)}"><button class="mc-btn mc-primary" type="button" data-mc="copy-invite">复制邀请链接</button></div></section><section class="mc-panel"><div class="mc-section-head"><h2>我的邀请记录</h2><span class="mc-subtle">最近 50 条</span></div>${c.invitations.length?`<div class="mc-ledger-wrap"><table class="mc-ledger"><thead><tr><th>好友</th><th>注册时间</th><th>奖励</th><th>状态</th></tr></thead><tbody>${c.invitations.map(i=>`<tr><td>${E(i.name)}<br><small>${E(i.email)}</small></td><td>${date(i.created)}</td><td class="mc-positive">+${i.points}</td><td>${i.status==='rewarded'?'已入账':'当日上限 / 奖励已关闭'}</td></tr>`).join('')}</tbody></table></div>`:`<div class="mc-empty">${icon('mail')}<h3>还没有邀请记录</h3><p>把链接分享给朋友，开始一起探索吧。</p></div>`}</section>`;
+    return `<section class="mc-panel mc-invite"><span class="mc-section-kicker">和朋友一起探索</span><h2>邀请好友，每位 +${r.invite_points} 积分</h2><p>好友通过你的专属链接首次注册，奖励自动存入你的账号。每天最多奖励 ${r.invite_daily_limit} 位，已有账号登录不计入邀请。</p><div class="mc-invite-stats"><span>成功邀请<b>${format(c.invite_total)}<small> 人</small></b></span><span>邀请获得<b>${format(c.invite_earned)}<small> 积分</small></b></span></div><label for="mc-invite-link">你的专属邀请链接</label><div class="mc-invite-link"><input id="mc-invite-link" readonly value="${E(link)}"><button class="mc-btn mc-primary" type="button" data-mc="copy-invite">复制邀请链接</button></div></section><section class="mc-panel"><div class="mc-section-head"><h2>我的邀请记录</h2><span class="mc-subtle">最近 50 条</span></div>${c.invitations.length?`<div class="mc-ledger-wrap"><table class="mc-ledger"><thead><tr><th>好友</th><th>注册时间</th><th>奖励</th><th>状态</th></tr></thead><tbody>${c.invitations.map(i=>`<tr><td>${E(i.name)}<br><small>${E(i.email)}</small></td><td>${date(i.created)}</td><td class="mc-positive">+${i.points}</td><td>${i.status==='rewarded'?'已入账':'当日上限 / 奖励已关闭'}</td></tr>`).join('')}</tbody></table></div>`:`<div class="mc-empty">${icon('mail')}<h3>还没有邀请记录</h3><p>把链接分享给朋友，开始一起探索吧。</p></div>`}</section>`;
   }
   function accountForm(){
     const p=state.center.profile;
-    return `<section class="mc-panel mc-profile-panel"><div class="mc-section-head"><div><span class="mc-section-kicker">认识一下你</span><h2>个人资料</h2><p>填写昵称和简介，首次完善可获 ${state.catalog.rules.profile_points} 积分。</p></div></div><form id="mc-profile-form"><label for="mc-name">显示昵称</label><input id="mc-name" name="name" value="${E(p.name)}" required minlength="2" maxlength="30" autocomplete="nickname"><label for="mc-bio">个人简介</label><textarea id="mc-bio" name="bio" maxlength="160" placeholder="介绍一下自己，或分享你喜欢的 AI 工具。">${E(p.bio)}</textarea><p class="mc-subtle">已验证邮箱：${E(state.center.member.email)}</p><p class="mc-profile-error" role="alert"></p><button class="mc-btn mc-primary" type="submit">保存资料</button></form></section>`;
+    return `<section class="mc-panel mc-profile-panel"><div class="mc-section-head"><div><span class="mc-section-kicker">认识一下你</span><h2>个人资料</h2><p>填写昵称和简介，首次完善可获 ${state.catalog.rules.profile_points} 积分。</p></div></div><form id="mc-profile-form"><label for="mc-name">显示昵称</label><input id="mc-name" name="name" value="${E(p.name)}" required minlength="2" maxlength="30" autocomplete="nickname"><label for="mc-bio">个人简介</label><textarea id="mc-bio" name="bio" maxlength="160" placeholder="介绍一下自己，或分享你喜欢的 AI 工具。">${E(p.bio)}</textarea><p class="mc-account-email">${/@(oauth\.linux\.sb|linuxsb\.invalid)$/.test(state.center.member.email)?'虚拟邮箱（不能收信）':'已验证邮箱'}：${E(state.center.member.email)}</p><p class="mc-profile-error" role="alert"></p><button class="mc-btn mc-primary" type="submit">保存资料</button></form>${linuxProfile()}</section>`;
   }
   function records() {
-    if(!logged())return `<section class="mc-panel mc-empty">${icon('lock')}<h2>登录后查看你的记录</h2><p>积分明细和兑换进度，都会保存在账号中。</p><a class="mc-btn mc-primary" href="${loginURL()}">邮箱登录</a></section>`;
+    if(!logged())return `<section class="mc-panel mc-empty">${icon('lock')}<h2>登录后查看你的记录</h2><p>积分明细和兑换进度，都会保存在账号中。</p><a class="mc-btn mc-primary" href="${loginURL()}">登录 / 注册</a></section>`;
     if(state.tab==='invite')return invitePage();
     if(state.tab==='profile')return accountForm();
     const orders=state.tab==='orders',rows=orders?state.center.redemptions:state.center.ledger;
@@ -154,7 +185,10 @@ const MemberCenter = (() => {
   function inviteCode(){const value=new URLSearchParams(location.search).get('invite')||'';return /^[a-f0-9]{24}$/.test(value)?value:'';}
   function renderLogin() {
     if(logged())return `<div class="mc-login-layout"><section class="mc-login-story"><span class="mc-eyebrow">WELCOME TO MODELTOOL</span><h2>探索的每一步，<br>都值得被记录。</h2><p>你的积分、签到与奖品，在这里相聚。</p><span class="mc-login-coin" aria-hidden="true">✦</span></section><section class="mc-login-card mc-login-ready"><span class="mc-avatar">${icon('check')}</span><h2>你已经登录啦</h2><p>${E(state.auth.member.email)}</p><a class="mc-btn mc-primary" href="${E(UI.safeNext(new URLSearchParams(location.search).get('next')||'points.html'))}">进入积分兑奖 ${icon('arrow')}</a><button class="mc-link" data-mc="logout" type="button">切换账号</button></section></div>`;
-    return `<div class="mc-login-layout"><section class="mc-login-story"><span class="mc-eyebrow">WELCOME TO MODELTOOL</span><h2>探索的每一步，<br>都值得被记录。</h2><p>一封邮件，开启你的积分之旅。</p><ul><li>${icon('coin')}首次注册赠 ${state.catalog.rules.welcome_points} 积分</li><li>${icon('calendar')}每天签到领 ${state.catalog.rules.checkin_points} 积分</li><li>${icon('gift')}积分兑换专属好礼</li></ul><span class="mc-login-coin" aria-hidden="true">✦</span></section><section class="mc-login-card"><span class="mc-login-icon">${icon('mail')}</span><h2>邮箱登录 / 注册</h2><p>不用记密码，验证码就是你的通行证。</p>${inviteCode()?'<p class="mc-invite-notice">你正在通过好友的邀请注册，完成验证后好友将获得邀请奖励。</p>':''}<form id="mc-login-form"><label for="mc-email">邮箱地址</label><div class="mc-input-wrap">${icon('mail')}<input id="mc-email" type="email" name="email" autocomplete="email" placeholder="请输入你的邮箱" required maxlength="254"></div><label for="mc-code">邮箱验证码</label><div class="mc-code-row"><input id="mc-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位验证码" required ${state.challenge?'':'disabled'}><button type="button" class="mc-send-code" data-mc="send-code">获取验证码</button></div><p class="mc-form-status" role="status" aria-live="polite"></p><button class="mc-btn mc-primary mc-login-submit" type="submit" ${state.challenge?'':'disabled'}>登录 / 注册 ${icon('arrow')}</button><p class="mc-login-footnote">首次验证自动注册，已有账号直接登录。邮箱仅用于身份验证与账号服务。发送验证码前请阅读<a href="privacy.html#data" target="_blank" rel="noopener noreferrer">隐私政策</a>，了解邮箱、积分和邀请关系的处理；不登录仍可使用检测。</p></form><a class="mc-login-back" href="index.html">暂不登录，继续使用检测工具 →</a></section></div>`;
+    return `<div class="mc-login-layout"><section class="mc-login-story"><span class="mc-eyebrow">WELCOME TO MODELTOOL</span><h2>探索的每一步，<br>都值得被记录。</h2><p>登录后，积分与兑换记录随账号保存。</p><ul><li>${icon('coin')}首次注册赠 ${state.catalog.rules.welcome_points} 积分</li><li>${icon('calendar')}每天签到领 ${state.catalog.rules.checkin_points} 积分</li><li>${icon('gift')}积分兑换专属好礼</li></ul><span class="mc-login-coin" aria-hidden="true">✦</span></section><section class="mc-login-card"><span class="mc-login-icon">${icon('mail')}</span><h2>邮箱登录 / 注册</h2><p>不用记密码，验证码就是你的通行证。</p>${inviteCode()?'<p class="mc-invite-notice">你正在通过好友的邀请注册，完成验证后好友将获得邀请奖励。</p>':''}<form id="mc-login-form"><label for="mc-email">邮箱地址</label><div class="mc-input-wrap">${icon('mail')}<input id="mc-email" type="email" name="email" autocomplete="email" placeholder="请输入你的邮箱" required maxlength="254"></div><label for="mc-code">邮箱验证码</label><div class="mc-code-row"><input id="mc-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位验证码" required ${state.challenge?'':'disabled'}><button type="button" class="mc-send-code" data-mc="send-code">获取验证码</button></div><p class="mc-form-status" role="status" aria-live="polite"></p><button class="mc-btn mc-primary mc-login-submit" type="submit" ${state.challenge?'':'disabled'}>登录 / 注册 ${icon('arrow')}</button><p class="mc-login-footnote">首次验证自动注册，已有账号直接登录。邮箱仅用于身份验证与账号服务。登录前请阅读<a href="privacy.html#data" target="_blank" rel="noopener noreferrer">隐私政策</a>，了解账号、积分和邀请关系的处理；不登录仍可使用检测。</p></form>
+      <div class="mc-sb-login"><div class="mc-sb-divider">其他登录方式</div>${linuxButton()}
+      <p>已有积分？请先用邮箱登录，再到「个人资料」绑定。直接使用未绑定的论坛账号会创建新账号。</p></div>
+      <a class="mc-login-back" href="index.html">暂不登录，继续使用检测工具 →</a></section></div>`;
   }
   function paint() {
     const root=document.getElementById('member-center');if(!root)return;
@@ -193,6 +227,7 @@ const MemberCenter = (() => {
     document.getElementById('mc-confirm').showModal();
   }
   async function action(name,button) {
+    if(name==='sb-login'||name==='sb-bind')return startLinux(name==='sb-bind',button);
     if(name==='send-code')return sendCode();
     if(name==='invite'||name==='profile'){
       if(!logged()){location.assign(loginURL());return;}
@@ -221,6 +256,7 @@ const MemberCenter = (() => {
   }
   async function mount() {
     const root=document.getElementById('member-center');if(!root||root.dataset.bound)return;root.dataset.bound='1';
+    root.addEventListener('load',event=>{if(event.target.matches?.('.mc-avatar img'))event.target.hidden=false;},true);
     root.addEventListener('submit',async event=>{
       if(event.target.id==='mc-login-form')return verify(event);
       if(event.target.id==='mc-profile-form'){
@@ -241,7 +277,7 @@ const MemberCenter = (() => {
     state.focusHandler=()=>{if(!state.adFlow&&document.getElementById('member-center')?.dataset.login==='false'&&state.tab!=='profile'&&!document.getElementById('mc-confirm')?.open)refresh().catch(()=>{});};
     window.addEventListener('focus',state.focusHandler);
     window.addEventListener('pagehide',()=>clearInterval(state.timer),{once:true});
-    try{await refresh();state.adFlow=restoreVisit();bindSponsorVisits();await returnVisit();}catch(error){state.error=error.message;paint();}
+    try{await load();linuxResult();paint();state.adFlow=restoreVisit();bindSponsorVisits();await returnVisit();}catch(error){state.error=error.message;paint();}
   }
   return {state,page,mount,safeImage};
 })();

@@ -34,6 +34,12 @@ class GroupedExecutionTests(unittest.TestCase):
         listed = self.client.get("/api/admin/jobs").json()
         self.assertEqual(len(listed), 1)
         key = listed[0]["id"]
+        paged = self.client.get("/api/admin/jobs?page=1&page_size=1").json()
+        self.assertEqual(paged["total"], 1)
+        self.assertEqual(paged["items"][0]["id"], key)
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&model=claude-test").json()["total"], 1)
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&kind=site_logic").json()["total"], 1)
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&model=missing-model").json()["total"], 0)
         self.assertEqual(listed[0]["total"], 4)
         expected = [(m,k) for m in ["gpt-test","claude-test"] for k in ["site_candy","site_logic"]]
         self.assertEqual([(c["model"],c["kind"]) for c in self.detail(key)["children"]], expected)

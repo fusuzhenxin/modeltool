@@ -64,6 +64,34 @@ def verdict(report):
     return "；".join(parts)
 
 
+def report_heading(db, site, report):
+    from .public_report_feed import PUBLISHED, REPORT_TIME, STATION_ID
+
+    kind = KINDS.get(report.get("kind"), "检测报告")
+    model = report.get("model") or ""
+    heading = f"{site['name']} · {model} · {kind}"
+    when = report.get("time")
+    if not when:
+        return f"{heading} · 报告编号 {report['id']}"
+
+    # The public time index narrows this to reports with the same timestamp.
+    with db.connect() as con:
+        rows = con.execute(f"""
+            SELECT id, json_extract(data,'$.result.kind') FROM report_summaries
+            WHERE {PUBLISHED} AND {REPORT_TIME}=?
+              AND COALESCE(json_extract(data,'$.result.model'),'')=?
+              AND {STATION_ID} IN (
+                  SELECT id FROM entities WHERE kind='stations'
+                  AND json_extract(data,'$.visible')=1 AND json_extract(data,'$.name')=?)
+            ORDER BY observed, id
+        """, (when, model, site["name"]))
+        matches = [key for key, test in rows if KINDS.get(test, "检测报告") == kind]
+    heading += f" · {when}"
+    if len(matches) > 1 and report["id"] in matches:
+        heading += f"（第{matches.index(report['id']) + 1}份）"
+    return heading
+
+
 def render(db, template, path, query):
     station = query.get("station", "")
     report_id = query.get("id", "") if path == "relays.html" else ""
@@ -97,7 +125,7 @@ def render(db, template, path, query):
     if selected:
         site = stations[selected["station_id"]]
         reports = [selected]
-        heading = f"{site['name']} · {selected.get('model') or ''} · 检测报告"
+        heading = report_heading(db, site, selected)
         canonical = link(id=selected["id"])
         description = f"{site['name']}（{site['domain']}）的公开检测报告。" + verdict(selected)
         details = []

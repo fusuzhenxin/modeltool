@@ -1,7 +1,7 @@
 ModelTool number fingerprint detector
 
 Detector code and base reference data: https://github.com/Ikaleio/dubias (formerly Ikaleio/lm-detector)
-Pinned revision: 9db0f219503bbad738f98d26624992486e47108a
+Pinned revision: 32eb2a4ab5052ee648ec32db6a07c2b5c35c7a11
 Retained OpenPangu references: f9fd5321d348601934828ebd88b5eab7b00a10a7
 ModelTool trained and calibrated this detector on the combined reference set.
 Some reference data and algorithm ideas originate from https://github.com/xqy2006/ModelTrace.

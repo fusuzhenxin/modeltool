@@ -14,6 +14,7 @@ def install(con):
         );
         CREATE INDEX IF NOT EXISTS report_summaries_updated ON report_summaries(updated DESC);
         CREATE INDEX IF NOT EXISTS report_summaries_model ON report_summaries(model, observed);
+        CREATE INDEX IF NOT EXISTS report_summaries_status ON report_summaries(json_extract(data,'$.status'));
     """)
     from .public_report_feed import PUBLISHED, REPORT_DAY, REPORT_TIME, STATION_ID
     con.execute(f"""CREATE INDEX IF NOT EXISTS report_summaries_public_time

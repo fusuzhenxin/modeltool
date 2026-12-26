@@ -1,0 +1,10 @@
+[Unit]
+Description=Run ModelTool availability checks every 30 seconds
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

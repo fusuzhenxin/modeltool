@@ -29,7 +29,7 @@ function setup(respond) {
 }
 test('按精确版本路由，GPT/Claude 不借用单词示例，未知版本不花费模型请求', async () => {
   const {Trace,TokenTrace,calls} = setup();
-  assert.equal(modelBank.models.length,86);
+  assert.equal(modelBank.models.length,90);
   assert.equal(TokenTrace.referenceId('google/gemini-2.5-flash'),'google/gemini-2.5-flash');
   for (const id of ['gpt-4o','claude-sonnet-4.5','kimi-k3.1','qwen3-max','gemini-3-pro','glm-5','grok-4']) {
     assert.equal(TokenTrace.referenceId(id),null);

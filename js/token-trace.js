@@ -17,16 +17,23 @@ const TokenTrace = (() => {
       .catch((err) => { bankPromise = null; throw err; });
     return bankPromise;
   }
-  async function call(cfg, model, cellId, extraBody, maxTokens) {
+  async function call(cfg, model, cellId, extraBody, maxTokens, remaining) {
     // Fixed protocol: never silently remove temperature, change prompts, or inherit the task output cap.
     const payload = { model, temperature: 1, max_tokens: maxTokens, stream: false,
       messages: [{ role: "system", content: TokenFingerprintCore.getSystemPrompt(cellId) },
         { role: "user", content: TokenFingerprintCore.pickParaphrase(cellId) }], ...extraBody };
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
+    let timer;
+    const onAdmission = phase => {
+      clearTimeout(timer);
+      // Allow the server five seconds to deliver its queue timeout message.
+      timer = setTimeout(() => controller.abort(), phase === "waiting" ? 305000 : 30000);
+    };
+    onAdmission("request");
     try {
-      const response = await fetch(Api.proxyUrl(), { method: "POST", signal: controller.signal,
-        headers: { "Content-Type": "application/json", ...(typeof MemberRewards!=="undefined"?MemberRewards.headers():{}) }, body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload }) });
+      const upstream = await fetch(Api.proxyUrl(), { method: "POST", signal: controller.signal,
+        headers: { "Content-Type": "application/json", ...(typeof MemberRewards!=="undefined"?MemberRewards.headers():{}) }, body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload, queueEvents: true, testKind: "token" }) });
+      const response = await Api.queuedReply(upstream, { remaining, onAdmission });
       const text = await response.text();
       let data;
       try { data = JSON.parse(text); } catch (_) { throw new Error("指纹接口未返回有效 JSON，已停止采样"); }
@@ -68,7 +75,7 @@ const TokenTrace = (() => {
       const cellId = jobs[i];
       progress(i, "采样中");
       requests++;
-      const text = await call(cfg, model, cellId, adapter, 16);
+      const text = await call(cfg, model, cellId, adapter, 16, jobs.length - i);
       groups.get(cellId).push({ ...core.normalizeAnswer(text, core.getTaskSpec(cellId).domain),
         arrivalIndex: i, latencyMs: 0, usage: null });
       progress(i + 1, "已收到");

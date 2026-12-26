@@ -66,7 +66,7 @@ async function main() {
     site_ability: DATA.kinds.ability.desc, site_logic: DATA.kinds.logic.desc,
     site_code: DATA.kinds.code.desc, site_qa: DATA.kinds.qa.desc, site_candy: "能力表现测试，不判断模型身份。" + DATA.kinds.candy.desc,
     site_relay: "仅检查接口功能，不判断换模。网站中转站测试原版：协议、响应结构、模型回显、协议头特征、流式、输出控制、上下文、系统指令、工具、多模态、推理参数、用量、提示词缓存、缓存与重放，共 14 项。",
-    site_trace: "lm-detector / dubias：早期参考库含 78 个参考模型，3 份有效数字回答，最多 6 次请求，只给出库内候选排名。其他已覆盖版本保留单词分布参考比对，8 个维度各 25 次，另有最多 4 次参数探测；示例基准不作身份判定。未覆盖的模型版本不发送请求。2026-12-07 补充：当前已更新为 82 个参考模型、17 个家族，前述 78 个为旧版数量。2026-12-12 补充：参考库现有 84 个模型，新增 GPT-6.3 Astra 和 Muse Ember 1.1。2026-12-17 补充：新增 DeepSeek V4.1 Flash 1214，参考库增至 85 个模型。2026-12-19 补充：新增 Gemini Helium，参考库现有 86 个模型，含 12 个 Gemini 型号。",
+    site_trace: "lm-detector / dubias：早期参考库含 78 个参考模型，3 份有效数字回答，最多 6 次请求，只给出库内候选排名。其他已覆盖版本保留单词分布参考比对，8 个维度各 25 次，另有最多 4 次参数探测；示例基准不作身份判定。未覆盖的模型版本不发送请求。2026-12-07 补充：当前已更新为 82 个参考模型、17 个家族，前述 78 个为旧版数量。2026-12-12 补充：参考库现有 84 个模型，新增 GPT-6.3 Astra 和 Muse Ember 1.1。2026-12-17 补充：新增 DeepSeek V4.1 Flash 1214，参考库增至 85 个模型。2026-12-19 补充：新增 Gemini Helium，参考库现有 86 个模型，含 12 个 Gemini 型号。2026-12-21 补充：新增 Claude Opus 5.6、Claude Sonnet 5.6、Mistral 5 Flash 和 Mistral 5 Nano，每款新增 36 份参考回答。参考库增至 90 个模型、18 个家族。",
     site_pelican: DATA.kinds.pelican.desc,
     site_all: "依次运行四项基础能力、糖果、中转站、指纹、鹈鹕骑车；每个项目保留独立结果。"
   };

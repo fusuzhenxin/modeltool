@@ -83,6 +83,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS jobs_execution ON jobs(json_extract(config,'$.execution_id'),json_extract(config,'$.execution_index'));
                 CREATE TABLE IF NOT EXISTS usage (id TEXT PRIMARY KEY, day TEXT NOT NULL, station_id TEXT NOT NULL, job_id TEXT NOT NULL, tokens INTEGER NOT NULL, actual INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS usage_day ON usage(day,station_id);
+                CREATE INDEX IF NOT EXISTS usage_job ON usage(job_id);
                 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS worker (id INTEGER PRIMARY KEY CHECK(id=1), heartbeat REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS mail_outbox (id TEXT PRIMARY KEY, event_key TEXT UNIQUE NOT NULL, application_id TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL, lease REAL, created REAL NOT NULL, sent_at REAL, last_error TEXT NOT NULL DEFAULT '');
@@ -174,6 +175,45 @@ class Database:
                 record = dict(json.loads(row["data"]), id=row["id"])
                 record["result"] = normalize_report(record["result"], json.loads(row["trace_summary"]) if row["trace_summary"] else None)
                 yield record
+
+    def report_summary_page(self, page=1, page_size=20, status="", search=""):
+        """Return one lightweight, filtered report page from the indexed summary table."""
+        from .report_quality import normalize_report
+        clauses = []
+        args = []
+        if status:
+            clauses.append("json_extract(data,'$.status')=?")
+            args.append(status)
+        if search:
+            pattern = "%" + search.strip().lower() + "%"
+            clauses.append("(lower(id) LIKE ? OR lower(coalesce(json_extract(data,'$.station_id'),'')) LIKE ? "
+                           "OR lower(coalesce(json_extract(data,'$.result.model'),'')) LIKE ? "
+                           "OR lower(coalesce(json_extract(data,'$.result.test_name'),'')) LIKE ? "
+                           "OR lower(coalesce((SELECT json_extract(s.data,'$.name') FROM entities s "
+                           "WHERE s.kind='stations' AND s.id=json_extract(report_summaries.data,'$.station_id')),'')) LIKE ? "
+                           "OR lower(coalesce((SELECT json_extract(s.data,'$.domain') FROM entities s "
+                           "WHERE s.kind='stations' AND s.id=json_extract(report_summaries.data,'$.station_id')),'')) LIKE ?)")
+            args.extend([pattern] * 6)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self.connect() as con:
+            total = con.execute("SELECT count(*) FROM report_summaries" + where, args).fetchone()[0]
+            pages = max(1, (total + page_size - 1) // page_size)
+            page = min(page, pages)
+            rows = con.execute("SELECT id,data,trace_summary FROM report_summaries" + where +
+                               " ORDER BY updated DESC,id DESC LIMIT ? OFFSET ?",
+                               [*args, page_size, (page - 1) * page_size]).fetchall()
+        items = []
+        for row in rows:
+            record = dict(json.loads(row["data"]), id=row["id"])
+            result = normalize_report(record["result"], json.loads(row["trace_summary"]) if row["trace_summary"] else None)
+            items.append({k: v for k, v in record.items() if k != "result"} | {
+                "model": result.get("model", ""), "time": result.get("time", ""), "level": result.get("level", ""),
+                "score": result.get("score"), "ability": result.get("ability"),
+                "identity": result.get("identity"), "test_name": result.get("test_name"),
+                "kind": result.get("kind"),
+                "artwork": {k: v for k, v in result.get("artwork", {}).items() if k != "html"},
+            })
+        return {"items": items, "total": total, "page": page, "pages": pages, "page_size": page_size}
 
     def audit(self, actor, action, target, con=None):
         if con is None:

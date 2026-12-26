@@ -1,4 +1,4 @@
-"""Public email accounts and transactionally recorded points, separate from admin access."""
+"""Public member accounts and transactionally recorded points, separate from admin access."""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +12,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Query, Request, Response
 from pydantic import Field, field_validator
 
-from . import mailing, ad_analytics, advertising
+from . import mailing, ad_analytics, advertising, linuxsb
 from .core import TZ, digest, ident, now
 from .models import StrictModel, web_url
 
@@ -25,6 +25,8 @@ RULES = {'welcome_points': 30, 'checkin_points': 10, 'invite_points': 20,
 def mailbox_address(value):
     email=mailing.email_address(value).lower()
     local,domain=email.split('@')
+    if domain in ('oauth.linux.sb', 'linuxsb.invalid'):
+        raise ValueError('虚拟邮箱不能接收验证码，请使用 Linux.SB 登录')
     # Gmail aliases belong to the same verified mailbox and must not create new rewards.
     if domain in ('gmail.com','googlemail.com'):
         local=local.split('+',1)[0].replace('.','')
@@ -232,6 +234,17 @@ def daily_reward(db, con, member_id, category, event_id, reason):
     return points if credit(con, member_id, points, reason, prefix+event_id) else 0
 
 
+def forward_owner(db, request):
+    token = request.cookies.get(COOKIE)
+    if token:
+        with db.connect() as con:
+            member = con.execute("SELECT member_id FROM member_sessions WHERE token=? AND expires>?",
+                                 (digest(token), now())).fetchone()
+        if member:
+            return "member:" + str(member[0])
+    return "guest:" + digest(request.client.host if request.client else "unknown")
+
+
 def test_observer(db, request):
     """Only a live, owner-bound ticket can observe successful upstream responses."""
     ticket = request.headers.get('x-member-test', '')
@@ -342,9 +355,32 @@ def register(app, db, admin_session, mail_sender=None):
             raise HTTPException(503, '验证码发送失败，请稍后重试') from None
         return {'challenge':challenge, 'expires_in':600, 'retry_after':60}
 
+    def create_member(con, email, inviter, name=''):
+        member_id, current = ident(), now()
+        con.execute('INSERT INTO member_accounts VALUES(?,?,?,0,1,?,?)',
+                    (member_id, email, name or '用户 '+member_id[-4:].upper(), current, current))
+        credit(con, member_id, rules(con)['welcome_points'], '新朋友见面礼', 'welcome')
+        if inviter and con.execute('SELECT 1 FROM member_accounts WHERE id=? AND enabled=1',(inviter,)).fetchone():
+            earned = daily_reward(db, con, inviter, 'invite', member_id, '邀请好友注册')
+            con.execute('INSERT INTO member_invites VALUES(?,?,?,?,?,?,?)',
+                        (ident(),inviter,member_id,earned,'rewarded' if earned else 'daily_limit',datetime.now(TZ).date().isoformat(),current))
+        return member_id
+
+    def issue_session(con, member_id, old_token, request, response):
+        token, csrf, current = secrets.token_urlsafe(40), secrets.token_urlsafe(32), now()
+        con.execute('UPDATE member_accounts SET last_login=? WHERE id=?', (current, member_id))
+        con.execute('DELETE FROM member_sessions WHERE expires<=?', (current,))
+        con.execute('DELETE FROM member_sessions WHERE token=?', (old_token,))
+        con.execute('INSERT INTO member_sessions VALUES(?,?,?,?)', (digest(token),member_id,csrf,current+30*86400))
+        response.set_cookie(COOKIE, token, httponly=True, secure=request.url.scheme=='https',
+                            samesite='strict', max_age=30*86400, path='/')
+        return csrf
+
+    linuxsb_enabled = linuxsb.register(app, db, session, require_active, create_member, issue_session, source_address, COOKIE)
+
     @app.post('/api/member/verify')
     def verify(spec: Verify, request: Request, response: Response):
-        token, csrf, current = secrets.token_urlsafe(40), secrets.token_urlsafe(32), now()
+        current = now()
         error = None
         with db.connect(write=True) as con:
             row = con.execute('SELECT * FROM member_codes WHERE id=?', (spec.challenge,)).fetchone()
@@ -359,26 +395,11 @@ def register(app, db, admin_session, mail_sender=None):
                     error = '账号暂不可用，请联系管理员'
                 else:
                     con.execute('UPDATE member_codes SET used=1 WHERE id=?', (spec.challenge,))
-                    if not member:
-                        member_id = ident()
-                        con.execute('INSERT INTO member_accounts VALUES(?,?,?,0,1,?,?)', (member_id,row['email'],'用户 '+member_id[-4:].upper(),current,current))
-                        credit(con, member_id, rules(con)['welcome_points'], '新朋友见面礼', 'welcome')
-                        inviter=row['invite_code']
-                        if inviter and con.execute('SELECT 1 FROM member_accounts WHERE id=? AND enabled=1',(inviter,)).fetchone():
-                            earned=daily_reward(db,con,inviter,'invite',member_id,'邀请好友注册')
-                            con.execute('INSERT INTO member_invites VALUES(?,?,?,?,?,?,?)',
-                                (ident(),inviter,member_id,earned,'rewarded' if earned else 'daily_limit',datetime.now(TZ).date().isoformat(),current))
-                    else:
-                        member_id = member['id']
-                    con.execute('UPDATE member_accounts SET last_login=? WHERE id=?', (current,member_id))
-                    con.execute('DELETE FROM member_sessions WHERE expires<=?', (current,))
-                    # Rotate the current browser session when switching accounts.
-                    con.execute('DELETE FROM member_sessions WHERE token=?', (digest(request.cookies.get(COOKIE,'')),))
-                    con.execute('INSERT INTO member_sessions VALUES(?,?,?,?)', (digest(token),member_id,csrf,current+30*86400))
+                    member_id = member['id'] if member else create_member(con, row['email'], row['invite_code'])
+                    csrf = issue_session(con, member_id, digest(request.cookies.get(COOKIE,'')), request, response)
                     member = dict(con.execute('SELECT * FROM member_accounts WHERE id=?', (member_id,)).fetchone())
         if error:
             raise HTTPException(400, error)
-        response.set_cookie(COOKIE, token, httponly=True, secure=request.url.scheme=='https', samesite='strict', max_age=30*86400, path='/')
         return {'authenticated':True,'member':account(member),'csrf':csrf}
 
     @app.get('/api/member/session')
@@ -397,9 +418,9 @@ def register(app, db, admin_session, mail_sender=None):
         return {'ok':True}
 
     @app.get('/api/member/catalog')
-    def catalog():
+    def catalog(request: Request):
         with db.connect() as con:
-            return {'prizes':prizes(con), 'rules':rules(con)}
+            return {'prizes':prizes(con), 'rules':rules(con), 'linuxsb':linuxsb_enabled(request)}
 
     @app.get('/api/member/center')
     def center(member=Depends(session)):
@@ -421,7 +442,8 @@ def register(app, db, admin_session, mail_sender=None):
             progress={kind:con.execute('SELECT COUNT(*) FROM member_ledger WHERE member_id=? AND event_key LIKE ?',
                 (member['member_id'],kind+':'+today.isoformat()+':%')).fetchone()[0] for kind in ('ad','test','invite')}
             profile_done=bool(con.execute('SELECT 1 FROM member_ledger WHERE member_id=? AND event_key=?',(member['member_id'],'profile')).fetchone())
-        return {'member':account(row), 'ledger':ledger, 'redemptions':orders, 'earned':totals[0], 'spent':totals[1],
+            linked = con.execute('SELECT nickname,picture FROM member_linuxsb WHERE member_id=?', (member['member_id'],)).fetchone()
+        return {'linuxsb':dict(linked) if linked else None, 'member':account(row), 'ledger':ledger, 'redemptions':orders, 'earned':totals[0], 'spent':totals[1],
                 'profile':{'name':row['name'],'bio':profile[0] if profile else ''}, 'profile_rewarded':profile_done,
                 'invite_code':member['member_id'],'invitations':invitations,'invite_total':invite_total[0],'invite_earned':invite_total[1],
                 'progress':progress,
@@ -581,7 +603,7 @@ def register(app, db, admin_session, mail_sender=None):
                  page: int=Query(default=1,ge=1,le=100000), page_size: int=Query(default=20,ge=1,le=100), member_id: str=Query(default='',max_length=64), user=Depends(admin_session)):
         with db.connect() as con:
             queries={
-                'members':('SELECT a.id,a.email,a.name,a.balance,a.enabled,a.created,a.last_login,COALESCE(p.bio,\'\') bio FROM member_accounts a LEFT JOIN member_profiles p ON p.member_id=a.id', "a.email||' '||a.name", 'a.id'),
+                'members':('SELECT a.id,a.email,a.name,a.balance,a.enabled,a.created,a.last_login,EXISTS(SELECT 1 FROM member_linuxsb l WHERE l.member_id=a.id) linuxsb,COALESCE(p.bio,\'\') bio FROM member_accounts a LEFT JOIN member_profiles p ON p.member_id=a.id', "a.email||' '||a.name", 'a.id'),
                 'redemptions':('SELECT r.id,r.member_id,r.prize_id,r.title,r.cost,r.status,r.created,a.email FROM member_redemptions r JOIN member_accounts a ON a.id=r.member_id', "a.email||' '||r.title||' '||r.id",'r.member_id'),
                 'ledger':('SELECT l.*,a.email FROM member_ledger l JOIN member_accounts a ON a.id=l.member_id',"a.email||' '||l.reason",'l.member_id'),
                 'invitations':('SELECT i.*,a.email inviter_email,b.email invitee_email FROM member_invites i JOIN member_accounts a ON a.id=i.inviter_id JOIN member_accounts b ON b.id=i.invitee_id',"a.email||' '||b.email",'i.inviter_id')}
@@ -608,7 +630,8 @@ def register(app, db, admin_session, mail_sender=None):
             if not row:raise HTTPException(404,'用户不存在')
             profile=con.execute('SELECT bio FROM member_profiles WHERE member_id=?',(key,)).fetchone()
             inviter=con.execute('SELECT a.email FROM member_invites i JOIN member_accounts a ON a.id=i.inviter_id WHERE i.invitee_id=?',(key,)).fetchone()
-            return dict(row)|{'bio':profile[0] if profile else '', 'inviter_email':inviter[0] if inviter else '',
+            linked = con.execute('SELECT nickname FROM member_linuxsb WHERE member_id=?', (key,)).fetchone()
+            return dict(row)|{'linuxsb':bool(linked), 'linuxsb_name':linked[0] if linked else '', 'bio':profile[0] if profile else '', 'inviter_email':inviter[0] if inviter else '',
                 'invite_code':key,'ledger':[dict(r) for r in con.execute('SELECT * FROM member_ledger WHERE member_id=? ORDER BY created DESC LIMIT 20',(key,))]}
 
     @app.put('/api/admin/members/accounts/{key}')

@@ -1,4 +1,4 @@
-"""Import pinned Dubias v2 inference sources and metadata for the calibrated 86-model detector."""
+"""Import pinned Dubias v2 inference sources and metadata for the calibrated 90-model detector."""
 import argparse
 import hashlib
 import json
@@ -8,11 +8,11 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY_REVISION = "f9fd5321d348601934828ebd88b5eab7b00a10a7"
 UPSTREAM = "https://github.com/Ikaleio/dubias"
-DETECTOR_SHA256 = "b02a3f0ab6dfb43a846a9db2d602b4a425d419abe432624de322639636c98c56"
+DETECTOR_SHA256 = "ba584f488fcdc57e0c123e5e234da17afb7ae09dfb23df4ff7417f37775c86c0"
 LEGACY_BANK_SHA256 = "b9468c3c61ef3457156ae6f2b6a46a0578f99c40b1c9e5f5fd92c1c4e198cd5d"
-REVISION = "9db0f219503bbad738f98d26624992486e47108a"
-BANK_SHA256 = "088010abf352b534fbfe208c9fa70e45672cd389f5b41aa8bbd7a1c3a50368bf"
-MERGED_REFERENCE_SHA256 = "3b4a5a9633832317d46fef3147485e35f9c6acd0bb4d8f2803b78f40759cde62"
+REVISION = "32eb2a4ab5052ee648ec32db6a07c2b5c35c7a11"
+BANK_SHA256 = "20bc18a3f1299ec75e4889fc44170329fed5e6184c9360efba1d43d39ecf4353"
+MERGED_REFERENCE_SHA256 = "626d755b2f6ede6845d6be261abdbd420b07392cc724270038d75b7eb5ec482e"
 
 
 def read_source(directory, revision, name):

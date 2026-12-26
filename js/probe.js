@@ -57,11 +57,12 @@ const Probe = {
       response = await fetch(Probe.proxyUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(typeof MemberRewards!=="undefined"?MemberRewards.headers():{}) },
-        body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload })
+        body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload, queueEvents: true })
       });
     } catch (err) {
       return { error: UI.offlineForward(), status: 0, json: null, text: "", headers: {}, elapsedMs: 0 };
     }
+    response = await Api.queuedReply(response);
     let data = null;
     try { data = await response.json(); } catch (err) { data = null; }
     if (!data) {

@@ -181,6 +181,29 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.post("stations", {"name": "x", "base_url": "https://x.example?key=secret", "models": ["m"]}).status_code, 422)
         self.assertEqual(self.post("stations", {"name": "x", "base_url": "https://x.example", "models": ["m"], "baselines": {"other": 90}}).status_code, 422)
 
+    def test_dashboard_aggregates_report_statuses_without_loading_report_rows(self):
+        for key, status in (("draft-row", "draft"), ("published-row", "published"), ("rejected-row", "rejected"), ("second-draft", "draft")):
+            self.db.save("reports", key, {"station_id": "missing-station", "status": status,
+                "result": {"model": "test-model", "time": "2026-01-01", "level": "pass"}})
+        with patch.object(self.db, "report_rows", side_effect=AssertionError("dashboard should aggregate in SQL")):
+            response = self.client.get("/api/admin/dashboard")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["reports"], {"draft": 2, "published": 1, "rejected": 1})
+
+    def test_admin_report_list_supports_database_paging_and_filtering(self):
+        station = self.station()
+        for key, status, model in (("draft-alpha", "draft", "model-alpha"), ("published-beta", "published", "model-beta"), ("draft-gamma", "draft", "model-gamma")):
+            self.db.save("reports", key, {"station_id": station["id"], "status": status,
+                "result": {"model": model, "time": "2026-01-01", "level": "pass", "score": 90}})
+        response = self.client.get("/api/admin/reports?page=1&page_size=2")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()["total"], response.json()["pages"], len(response.json()["items"])), (3, 2, 2))
+        filtered = self.client.get("/api/admin/reports?page=1&page_size=20&status=draft&q=gamma")
+        self.assertEqual([row["id"] for row in filtered.json()["items"]], ["draft-gamma"])
+        self.assertEqual(self.client.get("/api/admin/reports?page=1&status=unknown").status_code, 422)
+        # Existing direct callers that omit pagination keep receiving the original array shape.
+        self.assertIsInstance(self.client.get("/api/admin/reports").json(), list)
+
     def test_station_website_link_persists_and_reaches_public_reports(self):
         url = "https://console.example/register?from=modeltool&campaign=relay"
         station = self.station(website_url=url)
@@ -698,6 +721,46 @@ class BackendTests(unittest.TestCase):
         with patch("backend.worker.now", return_value=due + 61):
             tick(self.db)
         self.assertEqual(len(self.client.get("/api/admin/jobs").json()), 2)
+
+    def test_idle_worker_does_not_open_a_write_transaction(self):
+        with self.db.connect(write=True) as con:
+            con.execute("INSERT INTO worker VALUES(1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (now(),))
+        original_connect = self.db.connect
+        writes = []
+
+        def tracked_connect(write=False):
+            if write:
+                writes.append(True)
+            return original_connect(write=write)
+
+        with patch.object(self.db, "connect", side_effect=tracked_connect):
+            self.assertFalse(work_once(self.db, upstream))
+        self.assertEqual(writes, [])
+
+    def test_jobs_api_pages_and_filters_server_side(self):
+        station = self.station(name="分页测试站", models=["test-model", "other-model"])
+        first = self.post("jobs", {"station_id": station["id"], "model": "test-model", "kind": "protocol"})
+        second = self.post("jobs", {"station_id": station["id"], "model": "other-model", "kind": "combined"})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(second.status_code, 200, second.text)
+
+        page1 = self.client.get("/api/admin/jobs?page=1&page_size=1")
+        page2 = self.client.get("/api/admin/jobs?page=2&page_size=1")
+        self.assertEqual(page1.status_code, 200, page1.text)
+        self.assertEqual(page1.json()["total"], 2)
+        self.assertEqual(page1.json()["pages"], 2)
+        self.assertEqual(len(page1.json()["items"]), 1)
+        self.assertEqual(len(page2.json()["items"]), 1)
+        self.assertNotEqual(page1.json()["items"][0]["id"], page2.json()["items"][0]["id"])
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&status=queued").json()["total"], 2)
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&model=other-model").json()["items"][0]["id"], second.json()["id"])
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&kind=protocol").json()["items"][0]["id"], first.json()["id"])
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&q=pagination").json()["total"], 0)
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&q=paging").json()["total"], 0)
+        self.assertEqual(self.client.get("/api/admin/jobs?page=1&q=other-model").json()["total"], 1)
+        legacy = self.client.get("/api/admin/jobs")
+        self.assertIsInstance(legacy.json(), list)
+        self.assertEqual(len(legacy.json()), 2)
 
     def test_schedule_deduplication_pause_and_lost_lease(self):
         station = self.station()

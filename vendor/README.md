@@ -1,6 +1,22 @@
 # Fingerprint upstreams
 
-## Current detector · Dubias 9db0f21 with OpenPangu (2026-12-19)
+## Current detector · Dubias 32eb2a4 with OpenPangu (2026-12-21)
+
+The 90 identities in 18 families have 4,285 responses. The first 86 entries
+and their aliases are preserved. To refit, reconstruct the 9db0f21 reference
+as below and append the four LF-terminated batches from 32eb2a4 in source
+order: claude-opus-5.6, claude-sonnet-5.6, mistral-5-flash, mistral-5-nano.
+Verify the combined SHA-256 in lm-detector/UPSTREAM.json before training.
+Use 32eb2a4's prepareReferenceRows, fitRobustBank and offline/retrain.ts with
+ml-matrix 6.15.0, first-seen model order and bank date 2026-12-21T00:00:00.000Z.
+For offline import use --source-dir f9fd532 and --upstream-dir 32eb2a4 with
+the pinned combined detector. The runtime scoring code is unchanged.
+
+On the 32eb2a4 holdout, 168 of 180 complete groups ranked the labeled model
+first, including both groups for each addition. Two Kimi K2.8 Preview groups
+were incomplete. These are regression checks, not a production accuracy estimate.
+
+## Previous detector · Dubias 9db0f21 with OpenPangu (2026-12-19)
 
 The 86 identities in 17 families have 4,141 reference responses. The 360 additional
 OpenRouter responses cover xhigh and max for five requested GPT versions, with

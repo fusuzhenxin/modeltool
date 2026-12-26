@@ -64,12 +64,30 @@ class PublicPagesTests(unittest.TestCase):
     def test_report_and_station_views_have_matching_content_and_canonicals(self):
         report = self.client.get("/relays.html?id=public-report&release=test").text
         self.assertIn('href="https://www.modeltool.cn/relays.html?id=public-report"', report)
-        self.assertIn("公开站点 · test-model · 检测报告", report)
+        heading = f"公开站点 · test-model · 糖果测试 · {day()} 10:30"
+        self.assertIn(f"<title>{heading} | 大模型降智检测</title>", report)
         station = self.client.get("/relays.html?station=public.example").text
         self.assertIn('href="https://www.modeltool.cn/relays.html?station=public.example"', station)
         self.assertIn("站点简介", station)
         schema = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', report).group(1))
         self.assertEqual(schema["mainEntity"]["itemListElement"][0]["url"], "https://www.modeltool.cn/relays.html?id=public-report")
+        self.assertEqual(schema["name"], heading)
+
+    def test_only_matching_public_reports_at_the_same_time_get_numbers(self):
+        self.report("repeat", "visible", "published")
+        self.db.save("reports", "other", {"station_id": "visible", "status": "published",
+            "result": {"kind": "site_relay", "model": "test-model", "time": day() + " 10:30"}})
+        titles = []
+        for key in ("public-report", "repeat", "other"):
+            page = self.client.get("/relays.html?id=" + key).text
+            title = re.search(r"<title>(.*?)</title>", page).group(1)
+            self.assertIn(f'property="og:title" content="{title}"', page)
+            self.assertIn(f'name="twitter:title" content="{title}"', page)
+            titles.append(title)
+        self.assertEqual(len(set(titles)), 3)
+        self.assertEqual({re.search(r"（第(\d+)份）", t).group(1) for t in titles[:2]}, {"1", "2"})
+        self.assertIn("中转站功能检测", titles[2])
+        self.assertNotIn("（第", titles[2])
 
     def test_hidden_draft_and_nonexistent_pages_are_404(self):
         for query in ("id=hidden-report", "id=draft-report", "id=billing-report", "id=missing", "station=hidden.example"):

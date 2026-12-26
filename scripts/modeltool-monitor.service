@@ -1,0 +1,18 @@
+[Unit]
+Description=ModelTool website and host email alerts
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/modeltool-ops/monitor
+Environment=SSL_CERT_FILE=/etc/pki/tls/certs/ca-bundle.crt
+ExecStart=/opt/modeltool-ops/monitor/venv/bin/python -IB /opt/modeltool-ops/monitor/modeltool_monitor.py
+TimeoutStartSec=55
+UMask=0077
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ReadOnlyDirectories=/opt/modeltool-ops/monitor
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID

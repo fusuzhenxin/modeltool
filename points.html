@@ -7,7 +7,7 @@
   <script src="js/privacy.js?v=20261217-all"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>积分兑奖 | ModelTool 大模型降智检测</title>
-  <meta name="description" content="邮箱验证码登录 ModelTool，签到积攒积分、兑换好礼并查看积分明细。检测工具继续免登录使用。">
+  <meta name="description" content="邮箱验证码登录 ModelTool，签到积攒积分、兑换好礼并查看积分明细。检测工具继续免登录使用。每天可按北京时间签到一次，首次完善个人资料或邀请好友通过专属链接注册也能获得积分。兑换前可查看每份奖品所需积分、使用说明和兑换后的余额。兑换成功后，在兑换记录中查看发放结果，或到积分明细核对每笔奖励和扣减。">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta name="theme-color" content="#3B5FFA">
   <link rel="canonical" href="https://www.modeltool.cn/points.html">
@@ -15,31 +15,67 @@
   <script>
     try { const theme=localStorage.getItem("modeltool-theme");if(theme==="dark"||theme==="light")document.documentElement.setAttribute("data-theme",theme); } catch (_) {}
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261219-profile-menu">
+  <link rel="stylesheet" href="css/style.css?v=quiz-063911">
   <link rel="stylesheet" href="css/ads.css?v=20261217-all">
   <link rel="stylesheet" href="css/announcements.css?v=20261217-all">
-  <link rel="stylesheet" href="css/member-center.css?v=20261217-all">
+  <link rel="stylesheet" href="css/member-center.css?v=20261221-sb2">
 </head>
 <body class="member-page">
   <div id="app"><main class="page"><div class="container"><h1>积分兑奖</h1><p>启用 JavaScript 后体验邮箱登录、每日签到与积分兑换。</p></div></main></div>
   <footer class="site-footer">
     <div class="container">
-      <nav id="footer-privacy" class="footer-col footer-privacy-compact" aria-labelledby="footer-privacy-title">
-        <p class="footer-label" id="footer-privacy-title">隐私说明与数据管理</p>
-        <a href="privacy.html">隐私政策</a>
-        <a href="privacy.html#preferences">本机数据管理</a>
-        <a href="privacy.html#rights">数据删除与注销</a>
-      </nav>
-      <div class="footer-bottom"><span>ModelTool · 积分兑奖</span><span>每天一点点，探索有回礼</span><a href="guide.html">评测说明</a><a href="cooperate.html">商务合作</a></div>
+      <div class="footer-grid footer-grid-privacy">
+        <section>
+          <p class="footer-name">大模型降智检测</p>
+          <p>本站提供大模型评测和降智检测。你可以用自己的接口测试 GPT、Claude、DeepSeek、Kimi、通义千问、豆包、Gemini、Grok，覆盖能力测试、迷惑题、绘图和中转站稳定性。适合做模型对比，也适合在换模型或换 API 中转站之前先看有没有降智、掺水。</p>
+        </section>
+        <nav class="footer-col" aria-label="测试入口">
+          <p class="footer-label">测试入口</p>
+          <a href="index.html">大模型评测</a>
+          <a href="detect.html">大模型降智检测</a>
+          <a href="basic.html">大模型能力测试</a>
+          <a href="candy.html">迷惑题与幻觉测试</a>
+          <a href="pelican.html">鹈鹕骑车绘图测试</a>
+          <a href="works.html">HTML作品</a>
+          <a href="prompts.html">提示词库</a>
+          <a href="relay.html">AI中转站检测</a>
+          <a href="relays.html">已公开的检测</a>
+          <a href="trace.html">模型指纹检测</a>
+          <a href="compare.html">大模型对比</a>
+          <a href="guide.html">评测说明</a>
+          <a href="cooperate.html">商务合作</a>
+        </nav>
+        <nav id="footer-privacy" class="footer-col" aria-labelledby="footer-privacy-title">
+          <p class="footer-label" id="footer-privacy-title">隐私说明与数据管理</p>
+          <a href="privacy.html">隐私政策</a>
+          <a href="privacy.html#preferences">本机数据管理</a>
+          <a href="privacy.html#rights">数据删除与注销</a>
+        </nav>
+        <nav class="footer-col" aria-label="热门模型评测">
+          <p class="footer-label">热门模型评测</p>
+          <a href="guide.html#gpt">GPT评测</a>
+          <a href="guide.html#claude">Claude评测</a>
+          <a href="guide.html#deepseek">DeepSeek评测</a>
+          <a href="guide.html#kimi">Kimi评测</a>
+          <a href="guide.html#qwen">通义千问评测</a>
+          <a href="guide.html#doubao">豆包评测</a>
+          <a href="guide.html#gemini">Gemini评测</a>
+          <a href="guide.html#grok">Grok评测</a>
+        </nav>
+      </div>
+      <div class="footer-bottom">
+        <span>大模型降智检测</span>
+        <span>接口密钥只保存在本地浏览器，不会写入导出报告</span>
+      </div>
     </div>
   </footer>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="js/report-quality.js?v=20261217-all"></script>
   <script src="js/data.js?v=20261217-all"></script>
-  <script src="js/engine.js?v=20261217-all"></script>
-  <script src="js/store.js?v=20261220-profiles3"></script>
-  <script src="js/ui.js?v=20261219-profile-menu"></script>
-  <script src="js/probe.js?v=20261217-all"></script>
+  <script src="js/engine.js?v=quiz-063911"></script>
+  <script src="js/store.js?v=quiz-063911"></script>
+  <script src="js/ui.js?v=quiz-063911"></script>
+  <script src="js/probe.js?v=quiz-063911"></script>
   <script src="js/relay-public.js?v=20261217-all"></script>
   <script src="js/relay-directory.js?v=20261217-all"></script>
   <script src="js/examples.js?v=20261217-all"></script>
@@ -48,9 +84,9 @@
   <script src="js/ad-analytics.js?v=20261217-all"></script>
   <script src="js/ads.js?v=20261217-all"></script>
   <script src="js/test-usage.js?v=20261217-all"></script>
-  <script src="js/pages.js?v=20261219-profile-menu"></script>
+  <script src="js/pages.js?v=quiz-063911"></script>
   <script src="js/reward-card.js?v=20261217-all"></script>
-  <script src="js/member-center.js?v=20261217-all"></script>
+  <script src="js/member-center.js?v=20261221-sb2"></script>
   <script>App.start("points");</script>
 </body>
 </html>

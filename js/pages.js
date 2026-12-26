@@ -81,6 +81,8 @@ function setMeta(selector, attr, value) {
 function applyHead() {
   const file = location.pathname.split("/").pop() || "index.html";
   if (file === "relays.html" || file === "stations.html") {
+    // Report detail pages already have a full server-rendered title. The UI h1 only names the station.
+    if (file === "relays.html" && qs().id && document.querySelector('meta[name="modeltool-backend"][content="live"]')) return;
     const title = (document.querySelector("#app h1")?.textContent || "中转检测日报") + " | 大模型降智检测";
     document.title = title;
     setMeta('meta[property="og:title"]', "content", title);
@@ -146,6 +148,88 @@ function defaultModelId() {
   const first = DATA.models.find((item) => /^gpt-6/i.test(item.id));
   return (first || DATA.models[0]).id;
 }
+function traceRecentHtml(models, bank) {
+  const groups = Trace.recentGroups(models);
+  if (!groups.length || !HTMLElement.prototype.showPopover) return "";
+  return `<div class="trace-recent">
+    <button type="button" class="btn btn-sm trace-recent-toggle" popovertarget="trace-releases" aria-controls="trace-releases" aria-expanded="false">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M10 3Q11 12 20 13Q11 14 10 23Q9 14 0 13Q9 12 10 3M19 0Q19 5 24 5Q19 5 19 10Q19 5 14 5Q19 5 19 0"/></svg>
+      最近上新<span class="trace-release-count">${groups[0].items.length} 款</span>${UI.icon("chevron")}
+    </button>
+    <section id="trace-releases" popover="auto" aria-label="指纹库最近上新">
+      <header><strong>指纹库最近上新</strong><span>近 30 天</span></header>
+      <div class="trace-release-list">${groups.map(({date, items}) => `<div class="trace-release-group">
+        <time datetime="${date}">${date.slice(5).replace("-", "/")}</time>
+        <div>${items.map(m => `<button type="button" data-recent-id="${UI.esc(m.id)}" title="${UI.esc(m.id)}">${UI.modelMark(m)}${Trace.modelLabel(m.name, m.id)}${UI.icon("mark")}</button>`).join("")}</div>
+      </div>`).join("")}</div>
+      <footer>已收录 ${bank.models.length} 个模型 · ${bank.families.length} 个家族<span>点击选用</span></footer>
+    </section>
+  </div>`;
+}
+function bindTraceRecent() {
+  const panel = document.getElementById("trace-releases");
+  if (!panel) return;
+  const trigger = panel.previousElementSibling;
+  const root = panel.parentElement;
+  let pinned = false, timer;
+  const open = () => panel.matches(":popover-open");
+  const manual = () => !document.getElementById("trace-manual").hidden;
+  function position() {
+    const rect = trigger.getBoundingClientRect();
+    const below = innerHeight - rect.bottom - 12;
+    const above = rect.top - 76;
+    const flip = below < 320 && above > below;
+    panel.style.maxHeight = `${Math.max(160, flip ? above : below)}px`;
+    panel.style.left = `${Math.max(12, Math.min(rect.right, innerWidth - 12) - panel.offsetWidth)}px`;
+    panel.style.top = `${flip ? rect.top - panel.offsetHeight - 6 : rect.bottom + 6}px`;
+  }
+  function show() {
+    if (App.traceBusy || open()) return;
+    const selected = manual() ? Trace.baselineId(Trace.manual().claimed) : Form.get("trace-model");
+    panel.querySelectorAll("[data-recent-id]").forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.recentId === selected)));
+    panel.showPopover();
+    position();
+  }
+  panel.addEventListener("beforetoggle", event => {
+    const visible = event.newState === "open";
+    trigger.setAttribute("aria-expanded", String(visible));
+    if (!visible) pinned = false;
+    for (const type of ["resize", "scroll"]) {
+      if (visible) window.addEventListener(type, position);
+      else window.removeEventListener(type, position);
+    }
+  });
+  root.addEventListener("pointerenter", event => {
+    clearTimeout(timer);
+    if (event.pointerType === "mouse") show();
+  });
+  root.addEventListener("pointerleave", () => {
+    timer = setTimeout(() => { if (!pinned && open() && !panel.matches(":focus-within")) panel.hidePopover(); }, 180);
+  });
+  trigger.addEventListener("click", event => {
+    event.preventDefault();
+    if (pinned && open()) return panel.hidePopover();
+    show();
+    pinned = true;
+  });
+  root.addEventListener("focusout", event => {
+    if (!root.contains(event.relatedTarget) && open()) panel.hidePopover();
+  });
+  panel.addEventListener("click", event => {
+    const id = event.target.closest("[data-recent-id]")?.dataset.recentId;
+    if (!id || App.traceBusy) return;
+    panel.hidePopover();
+    if (manual()) {
+      const field = document.getElementById("manual-claimed");
+      field.value = id;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    } else {
+      document.querySelector(`[data-select="trace-model"][data-value="${CSS.escape(id)}"]`)?.click();
+    }
+    trigger.focus({ preventScroll: true });
+  });
+}
+
 function modelOptions(models = DATA.models) {
   return models.map((model) => ({
     value: model.id,
@@ -220,7 +304,10 @@ function createLiveTask(kind, opts) {
   const pelican = kind === "pelican";
   const mode = pelican ? cyclingTest(opts.variant, opts.artSubject) : null;
   let name = DATA.kinds[kind].label + "-" + UI.diffLabel(opts.difficulty || "medium");
-  if (kind === "candy") {
+  if (kind === "candy" && opts.candySubject) {
+    const n = Store.tasks().filter(t => t.candySubject === opts.candySubject).length + 1;
+    name = opts.candySubject + (opts.original ? "·原题" : "") + "-第" + n + "次";
+  } else if (kind === "candy") {
     const n = Store.tasks().filter((item) => /^糖果测试-第\d+次$/.test(item.name)).length + 1;
     name = "糖果测试-第" + n + "次";
   }
@@ -238,6 +325,7 @@ function createLiveTask(kind, opts) {
     usageRun: typeof TestUsage !== "undefined" ? crypto.randomUUID() : null,
     pelicanMode: mode ? mode.id : "",
     ...(mode?.subject ? { artSubject: mode.subject.id } : {}),
+    ...(opts.candySubject ? { candySubject: opts.candySubject, original: opts.original, items: opts.items } : {}),
     difficulty: opts.difficulty || "medium",
     count: pelican ? 1 : opts.count,
     rounds: pelican ? 1 : null,
@@ -327,7 +415,7 @@ function featureGrid(cards) {
     const extra = external ? ' target="_blank" rel="noopener noreferrer"' : "";
     return `<article class="card feature">
     <span class="ico-box tone-${card.mark}">${featureMark(card.mark)}</span>
-    <h3>${card.title}</h3>
+    <h3>${card.title}${card.mark === "candy" ? ' <small class="candy-new">NEW</small>' : ""}</h3>
     <p>${card.desc}</p>
     <a class="btn btn-block ${card.primary ? "btn-primary" : "btn-ghost"}" href="${card.href}"${extra}>${card.cta}</a>
   </article>`;
@@ -359,7 +447,7 @@ function wrongSummary(items) {
     const stem = item.stem.length > 46 ? item.stem.slice(0, 46) + "…" : item.stem;
     return `<li>第 ${list.indexOf(item) + 1} 题 ${UI.esc(stem)}</li>`;
   }).join("");
-  const extra = unread.length ? `<p class="note">另有 ${unread.length} 题没有识别出 A、B、C、D。</p>` : "";
+  const extra = unread.length ? `<p class="note">其中 ${unread.length} 题未能识别答案格式。</p>` : "";
   return `<div class="wrong-note"><p>答错 ${wrong.length} 题，答对 ${list.filter((item) => item.correct).length} 题。</p>${lines ? `<ul>${lines}</ul>` : ""}${extra}</div>`;
 }
 function compareMark(item) {
@@ -404,7 +492,7 @@ function compareTable(tasks) {
 }
 function questionBlock(item, index, opened) {
   const letters = "ABCD";
-  const options = item.options.map((opt, i) => {
+  const options = item.format ? `<div class="opt right"><span class="tag">标准答案</span>${UI.esc(item.answer)}</div>` : item.options.map((opt, i) => {
     let cls = "";
     let tag = letters[i];
     if (i === item.answer && i === item.choice) { cls = "right"; tag = "模型答对"; }
@@ -486,7 +574,8 @@ function artworkResult(task) {
 function stageHtml(task) {
   if (task && task.pelicanMode && task.status === "running" && !task.html) {
     const mode = cyclingTest(task.pelicanMode, task.artSubject);
-    return `<div class="note">${UI.esc(mode.name)}</div><h2 style="margin:12px 0 8px;font-size:18px">正在生成${UI.esc(mode.title)}</h2><p>${UI.esc(mode.prompt)}</p><div class="think"><span class="dots">${App.runError ? "" : "模型正在写 HTML"}</span></div><p class="note" id="generation-progress" role="status" aria-live="polite">${UI.esc(App.generationProgress || "正在连接，单次最长等待 30 分钟。")}</p>${App.runError ? `<div class="explain" style="color:#ef5d5d">${UI.esc(App.runError)}</div><button type="button" class="btn btn-primary btn-sm" data-action="retry-run">重试</button>` : ""}`;
+    const label = App.generationQueued ? "等待骑车测试名额" : "模型正在写 HTML";
+    return `<div class="note">${UI.esc(mode.name)}</div><h2 style="margin:12px 0 8px;font-size:18px">${App.generationQueued ? "正在排队" : "正在生成"}${UI.esc(mode.title)}</h2><p>${UI.esc(mode.prompt)}</p><div class="think"><span class="dots">${App.runError ? "" : label}</span></div><p class="note" id="generation-progress" role="status" aria-live="polite">${UI.esc(App.generationProgress || "正在连接，单次最长等待 30 分钟。")}</p>${App.runError ? `<div class="explain" style="color:#ef5d5d">${UI.esc(App.runError)}</div><button type="button" class="btn btn-primary btn-sm" data-action="retry-run">重试</button>` : ""}`;
   }
   if (!task || task.status !== "running") {
     return `<div class="empty"><h3>这道测试不在进行中</h3><a class="btn btn-primary" href="${task ? taskLink(task) : "index.html"}">返回</a></div>`;
@@ -497,7 +586,7 @@ function stageHtml(task) {
   const item = task.items[task.cursor];
   const show = App.phase === "show";
   const letters = "ABCD";
-  const options = item.options.map((opt, i) => {
+  const options = item.format ? (show ? `<div class="opt right">标准答案　${UI.esc(item.answer)}</div>` : "") : item.options.map((opt, i) => {
     let cls = "opt";
     if (show && i === item.choice && i === item.answer) cls += " right";
     else if (show && i === item.choice) cls += " wrong";
@@ -509,7 +598,7 @@ function stageHtml(task) {
   const think = App.runError
     ? `<div class="explain" style="color:#ef5d5d">${UI.esc(App.runError)}</div><button type="button" class="btn btn-primary btn-sm" data-action="retry-run">重试这一题</button>`
     : show
-    ? `<div class="think">${item.correct ? "本题目答对" : (item.choice == null ? "没有识别出选项字母，记为答错" : "本题目答错")}</div><div class="explain">${UI.esc(item.explain)}</div>${reply}`
+    ? `<div class="think">${item.correct ? "本题目答对" : (item.choice == null ? "没有识别出答案，记为答错" : "本题目答错")}</div><div class="explain">${UI.esc(item.explain)}</div>${reply}`
     : `<div class="think"><span class="dots">${task.source === "live" ? "正在调用接口" : "模型作答中"}</span></div>`;
   const round = task.kind === "pelican" ? `<div class="note">第 ${item.round} 轮 · ${DATA.dims[item.dimension] || ""}</div>` : `<div class="note">${DATA.dims[item.dimension] || "综合"} · ${UI.diffLabel(item.difficulty)}</div>`;
   return `${round}<h2 style="margin:12px 0 8px;font-size:18px">第 ${task.cursor + 1} 题</h2><p style="margin:0 0 8px">${UI.esc(item.stem)}</p>${code}${options}${think}`;
@@ -752,7 +841,7 @@ function sharedTaskPage(report) {
     <p class="note">${note}</p>
     <section class="stat-row">
       <div class="stat" style="display:flex;justify-content:center">${UI.ring(report.score)}</div>
-      <div class="stat"><div class="k">${artwork ? "代码结构分" : "判定"}</div><div class="v">${artwork ? UI.esc(Api.artworkInfo(report.score).label) : UI.levelBadge(report.score, report.test === "pelican" ? "pelican" : "detect")}</div></div>
+      ${report.candySubject ? `<div class="stat"><div class="k">专项测试</div><div class="v">${UI.esc(report.difficulty)}</div></div>` : `<div class="stat"><div class="k">${artwork ? "代码结构分" : "判定"}</div><div class="v">${artwork ? UI.esc(Api.artworkInfo(report.score).label) : UI.levelBadge(report.score, report.test === "pelican" ? "pelican" : "detect")}</div></div>`}
       <div class="stat"><div class="k">答对</div><div class="v">${correct}</div></div>
       <div class="stat"><div class="k">题目正确率</div><div class="v">${rate}</div></div>
     </section>
@@ -1092,14 +1181,7 @@ const Pages = {
           <article class="panel">
             <div class="panel-hd"><h3>${UI.icon("doc")} 测试任务</h3></div>
             <div class="panel-bd">
-              <p class="lead">选择模型并设置测试参数，开始糖果测试。</p>
-              <p class="note">${diffStock("candy")}</p>
-              <div class="form-row">
-                ${UI.field("选择模型", UI.select("candy-model", Form.get("candy-model"), modelOptions()))}
-                ${UI.field("测试题目数量", UI.select("candy-count", Form.get("candy-count"), QUESTION_COUNTS))}
-                ${UI.field("难度等级", UI.select("candy-diff", Form.get("candy-diff"), [{ value: "easy", label: "简单" }, { value: "medium", label: "中等" }, { value: "hard", label: "困难" }]))}
-                <div class="field"><span>&nbsp;</span><button class="btn btn-primary" type="button" data-action="start-candy">${UI.icon("play")} 开始测试</button></div>
-              </div>
+              <div id="candy-controls">${CandyQuiz.controls()}</div>
               ${apiHint()}
             </div>
           </article>
@@ -1613,7 +1695,7 @@ const Pages = {
       </div>
       <section class="stat-row">
         <div class="stat" style="display:flex;justify-content:center">${UI.ring(task.score)}</div>
-        <div class="stat"><div class="k">判定</div><div class="v">${UI.levelBadge(task.score, task.kind === "pelican" ? "pelican" : "detect")}</div></div>
+        ${task.candySubject ? `<div class="stat"><div class="k">测试范围</div><div class="v">专项</div></div>` : `<div class="stat"><div class="k">判定</div><div class="v">${UI.levelBadge(task.score, task.kind === "pelican" ? "pelican" : "detect")}</div></div>`}
         <div class="stat"><div class="k">答对</div><div class="v">${Engine.correctCount(items)} / ${items.length}</div></div>
         <div class="stat"><div class="k">题目正确率</div><div class="v">${items.length ? Math.round(100 * Engine.correctCount(items) / items.length) : 0}%</div></div>
         ${stability}
@@ -1637,7 +1719,7 @@ const Pages = {
           </article>
           <article class="panel">
             <div class="panel-bd">
-              <p class="lead">${UI.esc(info.desc)}</p>
+              <p class="lead">${UI.esc(task.candySubject ? "专项正确率仅反映本组题的表现，不计入综合分。再测一次将使用相同题目。" : info.desc)}</p>
               ${task.kind === "pelican" ? `<p class="note">综合正确率 = 题目正确率 × 90% + 稳定性 × 10%。</p>` : ""}
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
                 <button class="btn btn-primary btn-sm" type="button" data-action="rerun" data-id="${task.id}">再测一次</button>
@@ -1731,7 +1813,8 @@ const Pages = {
       </div>
       <div class="trace-method-heading" id="trace-method">
         <h2 id="trace-method-title">检测方式</h2>
-        <a class="btn btn-ghost btn-sm" href="trace-history.html">${UI.icon("clock")} 历史检测记录 · 趋势图与报告对比 ${UI.icon("arrow")}</a>
+        ${traceRecentHtml(traceModels, traceBank)}
+        <a class="btn btn-ghost btn-sm" href="trace-history.html" aria-label="历史检测记录 · 趋势图与报告对比">${UI.icon("clock")}<span>历史检测记录<span class="trace-history-extra"> · 趋势图与报告对比</span></span>${UI.icon("arrow")}</a>
       </div>
       <div class="trace-modes" role="group" aria-labelledby="trace-method-title"><button class="${manualMode ? "" : "active"}" type="button" data-action="trace-mode" data-mode="api" aria-pressed="${!manualMode}"><strong>API 自动检测</strong><span>使用已配置的接口和密钥</span></button><button class="${manualMode ? "active" : ""}" type="button" data-action="trace-mode" data-mode="manual" aria-pressed="${manualMode}"><strong>手动检测 · 免填密钥</strong><span>复制题目，粘贴模型回答</span></button></div>
       <article class="panel" id="trace-api" ${manualMode ? "hidden" : ""}>
@@ -1743,7 +1826,7 @@ const Pages = {
           ${apiHint()}
           <p class="note">数字指纹目标为 3 份有效回答，最多 6 次请求；首次分析下载约 ${traceBank.downloadMB} MB 本站参考数据。置信度只在参考库内比较，不能证明模型真假。DeepSeek Chat、Gemini 2.5 Flash 等七个旧版本保留单词分布参考比对，每轮 200 次短请求，另有最多 4 次参数探测，仅作参考。无基准版本不发送请求。</p>
           <p class="note">下拉列表仅展示参考库中的 ${traceBank.models.length} 个型号。请确认接口支持所选模型 ID；名称不同时可在接口设置中填写模型 ID 覆盖。</p>
-          <p class="note">参考库更新（${UI.esc(traceBank.builtAt || "未加载")}）：本站收录 ${traceBank.models.length} 个参考模型、${traceBank.families.length} 个家族，包含 ${traceBank.models.filter((model) => model.family === "gemini").length} 个 Gemini 型号。已补齐上游参考模型，并保留本站的两个盘古型号。本次新增 Gemini Helium（gemini-helium）。新增 360 份 GPT 高推理档参考回答。收齐 3 份有效回答后，会根据数字的先后顺序、跳幅和转向，对前 4 个候选重新排名。参考文件现约 ${traceBank.downloadMB} MB，原说明中的 5.8 MB 为旧版文件大小。</p>
+          <p class="note">参考库更新（${UI.esc(traceBank.builtAt || "未加载")}）：本站收录 ${traceBank.models.length} 个参考模型、${traceBank.families.length} 个家族，包含 ${traceBank.models.filter((model) => model.family === "gemini").length} 个 Gemini 型号。已补齐上游参考模型，并保留本站的两个盘古型号。新增 Claude Opus 5.6、Claude Sonnet 5.6、Mistral 5 Flash 和 Mistral 5 Nano，每款新增 36 份参考回答。2026-12-19 更新：本次新增 Gemini Helium（gemini-helium）。新增 360 份 GPT 高推理档参考回答。收齐 3 份有效回答后，会根据数字的先后顺序、跳幅和转向，对前 4 个候选重新排名。参考文件现约 ${traceBank.downloadMB} MB，原说明中的 5.8 MB 为旧版文件大小。</p>
         </div>
       </article>
       <details class="panel trace-bank-card">
@@ -1793,6 +1876,7 @@ const Pages = {
     trace() {
       if (typeof Trace !== "undefined") Trace.loadBank().catch(() => {});
       Trace.bindManual();
+      bindTraceRecent();
       if (location.hash.indexOf("preview=1") >= 0 && typeof Poster !== "undefined" && Poster.live && Poster.live.kind === "trace") Poster.open(Poster.live);
     },
     prompts() {
@@ -1872,6 +1956,7 @@ const Pages = {
           App.phase = "think";
           App.runError = "";
           App.generationProgress = "正在连接，单次最长等待 30 分钟。";
+          App.generationQueued = false;
           App.generationAbort = new AbortController();
           App.busy = true;
           paint();
@@ -1883,11 +1968,23 @@ const Pages = {
               model: current.requestedModel || cfg.modelOverride || current.modelId,
               system: mode.system,
               user: mode.prompt,
+              testKind: "pelican",
               long: true,
               signal: App.generationAbort.signal,
-              onProgress: ({ chars }) => {
+              onProgress: ({ chars, queuePosition, message }) => {
                 if (App.runToken !== token) return;
-                App.generationProgress = chars ? `已收到 ${chars.toLocaleString()} 个字符，正在继续生成；单次最长 30 分钟。` : "接口已开始响应，正在等待作品内容；单次最长 30 分钟。";
+                if (queuePosition > 0) {
+                  App.generationProgress = message;
+                } else if (queuePosition === 0) {
+                  App.generationProgress = "排队结束，正在连接模型。";
+                } else {
+                  App.generationProgress = chars ? `已收到 ${chars.toLocaleString()} 个字符，正在继续生成；单次最长 30 分钟。` : "接口已开始响应，正在等待作品内容；单次最长 30 分钟。";
+                }
+                if (App.generationQueued !== (queuePosition > 0)) {
+                  App.generationQueued = queuePosition > 0;
+                  paint();
+                  return;
+                }
                 const progress = document.getElementById("generation-progress");
                 if (progress) progress.textContent = App.generationProgress;
               }
@@ -1924,6 +2021,8 @@ const Pages = {
             if (App.runToken !== token) return;
             App.busy = false;
             App.paused = true;
+            App.generationQueued = false;
+            App.generationProgress = "";
             App.runError = err.message || "请求失败";
             paint();
           }
@@ -1944,7 +2043,7 @@ const Pages = {
         App.busy = true;
         paint();
         try {
-          const result = await Api.ask(item, current.requestedModel || current.modelId);
+          const result = await Api.ask(item, current.requestedModel || current.modelId, current.items.length - current.cursor);
           if (App.runToken !== token) return;
           item.reply = result.content;
           item.compatibility = result.compatibility;
@@ -2070,9 +2169,23 @@ Actions.pick = (el, event) => {
   wrap.querySelector(".select-label").innerHTML = el.innerHTML;
   wrap.querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === el));
   wrap.classList.remove("open");
+  if (el.dataset.select === "manual-model") {
+    const field = document.getElementById("manual-claimed");
+    if (field) {
+      field.value = el.dataset.value || "";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+  if (el.dataset.select === "candy-subject") {
+    Form.set("candy-original", true);
+    document.getElementById("candy-controls").innerHTML = CandyQuiz.controls();
+  }
 };
 function traceBusy(busy) {
   App.traceBusy = busy;
+  const recent = document.querySelector(".trace-recent-toggle");
+  if (recent) recent.disabled = busy;
+  if (busy) document.querySelector("#trace-releases:popover-open")?.hidePopover();
   document.querySelectorAll('[data-action="trace-mode"]').forEach((node) => { node.disabled = busy; });
   ["trace-api", "trace-manual"].forEach((id) => {
     const node = document.getElementById(id);
@@ -2211,7 +2324,11 @@ Actions["start-basic-probe"] = async (el) => {
     if(typeof MemberRewards!=="undefined")await MemberRewards.finish(rewardTask);
     UI.toast("基础测试完成");
   } catch (error) {
-    if (error.code !== "billing") throw error;
+    if (error.code !== "billing" && error.code !== "site_queue") throw error;
+    if (error.code === "site_queue") {
+      Store.saveBasicReport(null);
+      Poster.live = null;
+    }
     const box = document.getElementById("relay-report");
     if (box) box.innerHTML = `<p class="note">${UI.esc(error.message)}</p>`;
     document.querySelectorAll('[id^="probe-"] .probe-status').forEach(node => { node.className = "probe-status"; node.textContent = "已跳过"; });
@@ -2225,7 +2342,11 @@ Actions["retry-probe"] = () => {
   const button = document.querySelector('[data-action="start-basic-probe"]');
   if (button && !button.disabled) button.click();
 };
-Actions["start-candy"] = () => launchTask("candy", { modelId: Form.get("candy-model", defaultModelId()), count: Number(Form.get("candy-count", "20")), difficulty: Form.get("candy-diff", "medium"), rounds: 5 });
+Actions["candy-mode"] = el => {
+  Form.set("candy-original", el.dataset.mode === "1");
+  document.getElementById("candy-controls").innerHTML = CandyQuiz.controls();
+};
+Actions["start-candy"] = () => launchTask("candy", CandyQuiz.options());
 Actions["start-pelican"] = () => launchTask("pelican", { modelId: Form.get("pel-model", defaultModelId()), variant: Form.get("pel-variant", "html2d"), artSubject: document.getElementById("pel-subject").value, count: 1, difficulty: "medium", rounds: 1 });
 Actions["start-setup"] = (el) => {
   const type = el.dataset.type;
@@ -2291,6 +2412,12 @@ Actions.more = (el, event) => {
 Actions.rerun = (el) => {
   const task = Store.task(el.dataset.id);
   if (!task) return;
+  if (task.candySubject) {
+    const items = task.items.map(item => ({ ...item, choice:null, correct:null, reply:"", compatibility:"" }));
+    launchTask("candy", { modelId:task.modelId, difficulty:task.difficulty, count:items.length, items,
+      candySubject:task.candySubject, original:task.original });
+    return;
+  }
   launchTask(task.kind, { modelId: task.modelId, variant: task.pelicanMode || "html2d", artSubject: task.artSubject, count: task.kind === "pelican" ? 1 : task.count, difficulty: task.difficulty, rounds: task.pelicanMode ? 1 : (task.rounds || 5) });
 };
 Actions.export = (el) => {

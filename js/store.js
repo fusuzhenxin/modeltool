@@ -457,7 +457,7 @@ const Store = (() => {
   function recalc() {
     const subtypes = ["ability", "logic", "code", "qa"];
     const basicTasks = subtypes.map((kind) => latestDone((item) => item.kind === kind && isScored(item)));
-    const candyTask = latestDone((item) => item.kind === "candy" && isScored(item));
+    const candyTask = latestDone((item) => item.kind === "candy" && !item.candySubject && isScored(item));
     const pelicanTask = latestDone((item) => item.kind === "pelican" && !item.artSubject && isScored(item));
     const basicKeys = basicTasks.map(modelKey);
     const basicSame = basicTasks.every(Boolean) && basicKeys.every((key) => key && key === basicKeys[0]);

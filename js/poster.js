@@ -125,7 +125,7 @@ const Poster = {
       "4", report.test || "", Poster.blankScore(report.score), report.modelId || report.modelName || "", report.time || "",
       report.correct == null ? "" : String(report.correct), report.total == null ? "" : String(report.total),
       report.stability == null ? "" : String(report.stability), report.difficulty || "", Poster.field(report.name).slice(0, 40),
-      report.mode || "", ...(report.artSubject ? [report.artSubject] : [])
+      report.mode || "", ...(report.candySubject ? [report.candySubject] : report.artSubject ? [report.artSubject] : [])
     ]);
   },
   unpack(token) {
@@ -290,6 +290,7 @@ const Poster = {
   unpackTask(parts) {
     if (parts.length < 10) return null;
     const test = parts[1] || "ability";
+    const candySubject = test === "candy" ? parts[11] : "";
     const score = Poster.num(parts[2]);
     const scene = test === "pelican" ? "pelican" : "detect";
     const info = test === "pelican" && parts[10] && typeof Api !== "undefined" ? Api.artworkInfo(score)
@@ -316,6 +317,7 @@ const Poster = {
       stability: Poster.num(parts[7]),
       difficulty: parts[8] || "",
       name: parts[9] || "测试",
+      ...(candySubject ? {candySubject, title:candySubject, summary:"专项正确率仅反映本组题的表现，不计入综合分。"} : {}),
       artSubject: parts[11] || "",
       mode,
       modeName
@@ -403,6 +405,7 @@ const Poster = {
       stability: test === "pelican" && task.stability != null ? task.stability : null,
       difficulty: typeof UI !== "undefined" ? UI.diffLabel(task.difficulty) : (task.difficulty || ""),
       name: task.name || ((DATA.kinds[test] || {}).label || "测试"),
+      ...(task.candySubject ? {candySubject:task.candySubject, title:task.candySubject, summary:"专项正确率仅反映本组题的表现，不计入综合分。"} : {}),
       artSubject: task.artSubject || "",
       mode,
       modeName: found ? (found.short || found.name) : ""

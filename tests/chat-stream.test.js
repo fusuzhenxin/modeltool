@@ -108,6 +108,50 @@ function response(text, bytewise = false) {
   } }), { headers: { "X-ModelTool-Stream": "1", "Content-Type": "text/event-stream" } });
 }
 
+test("骑车排队位置不混入作品，普通长请求不占用骑车队列", async () => {
+  const seen = [], kinds = [];
+  const instance = api(async (_, request) => {
+    const data = JSON.parse(request.body);
+    kinds.push(data.testKind);
+    assert.equal(Object.hasOwn(data.payload, "testKind"), false);
+    const updates = [3, 2, 1, 0].map((position, i) => sse({ type: "queue", position, elapsed: 5 + 5*i })).join("");
+    return response(updates + envelope(JSON.stringify({ choices: [{ message: { content: "HTML" } }] })), true);
+  });
+  assert.equal(await instance.complete({ ...options, testKind: "pelican", onProgress: e => seen.push(e.queuePosition) }), "HTML");
+  await instance.complete({ ...options, bare: true });
+  assert.deepEqual(seen, [2, 1, 0]);
+  assert.deepEqual(kinds, ["pelican", undefined]);
+});
+
+test("只有排队久才显示预估，样本不足时不猜时间", () => {
+  const instance = api();
+  const queue = { position: 2, elapsed: 12, waitSeconds: 25, runSeconds: 35 };
+  assert.equal(instance.queueMessage({ ...queue, elapsed: 9 }), "");
+  assert.equal(instance.queueMessage({ ...queue, position: 0 }), "");
+  assert.doesNotMatch(instance.queueMessage({ position: 3, elapsed: 10 }), /预计/);
+  assert.match(instance.queueMessage(queue, { remaining: 4 }), /本次检测.*3 分钟/);
+  assert.match(instance.queueMessage(queue, { testKind: "pelican" }), /作品.*1 分钟/);
+});
+
+test("排队后还原非流式接口的原始状态和正文", async () => {
+  const data = JSON.stringify({error:{message:"fixture"}});
+  const result = await api().queuedReply(response(sse({type:"queue",position:1,elapsed:20}) + envelope(data, true, 403)));
+  assert.equal(result.status, 403);
+  assert.equal(await result.text(), data);
+});
+
+test("本站排队失败独立标记，普通的上游 429 原样交给检测逻辑", async () => {
+  const instance = api();
+  await assert.rejects(instance.queuedReply(response(sse({type:"error",code:"site_queue",message:"排队超时"}))),
+    { code: "site_queue" });
+  const normal = await instance.queuedReply(response(envelope("busy", true, 429)));
+  assert.equal(normal.status, 429);
+  const phases = [];
+  await instance.queuedReply(response(sse({ type:"waiting" }) + sse({ type:"admitted" }) + envelope("{}")),
+    { onAdmission: phase => phases.push(phase) });
+  assert.deepEqual(phases, ["waiting", "admitted"]);
+});
+
 test("流式作品在结束前报告进度，逐字节接收不损坏中文和表情", async () => {
   const content = "<html>鹈鹕😀</html>", seen = [];
   const instance = api(async (_, request) => {

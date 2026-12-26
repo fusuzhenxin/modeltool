@@ -31,6 +31,7 @@ class TraceSharesTests(unittest.TestCase):
             ("20261217-f9fd532", "4297e129e76b", 85),
             ("20261219-helium", "6f3c24bc8493", 86),
             ("20261219-rerank2", "b02a3f0ab6df", 86),
+            ("20261221-32eb2a4", "ba584f488fcd", 90),
         ]:
             with self.subTest(version=version):
                 bank = self.client.get("/data/lm-fingerprint-bank.json?v=" + version).json()

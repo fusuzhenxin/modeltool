@@ -390,14 +390,50 @@ const Api = {
       }
     };
   },
-  async readReply(response, anthropic, onProgress) {
+  queueMessage(event, options = {}) {
+    if (!event.position || event.elapsed < 10) return "";
+    const prefix = `排队第 ${event.position} 位，已等 ${event.elapsed} 秒。`;
+    if (!(event.waitSeconds > 0 && event.runSeconds > 0)) return prefix + "轮到后会自动开始。";
+    const remaining = Math.max(1, options.remaining || 1);
+    const seconds = event.waitSeconds + remaining * event.runSeconds;
+    const duration = seconds < 60 ? Math.ceil(seconds / 5) * 5 + " 秒" : Math.ceil(seconds / 60) + " 分钟";
+    const scope = options.testKind === "pelican" ? "作品" : options.remaining ? "本次检测" : "当前步骤";
+    return prefix + `${scope}预计还需约 ${duration}。`;
+  },
+  async queuedReply(response, options = {}) {
+    if (response.headers?.get?.("x-modeltool-queue") === "busy") {
+      throw Object.assign(new Error("本站检测队列已满，请稍后重试。本次不计入评分。"), {code: "site_queue"});
+    }
+    if (response.headers?.get?.("x-modeltool-stream") !== "1") return response;
+    const result = await Api.readReply(response, false, null, options, true);
+    return { ok: result.ok, status: result.status, text: async () => result.text, json: async () => JSON.parse(result.text) };
+  },
+  async readReply(response, anthropic, onProgress, options = {}, plain = false) {
     const framed = response.headers?.get("x-modeltool-stream") === "1";
     const parser = Api.streamReader(onProgress);
+    let notice;
+    const updateQueue = event => {
+      const message = Api.queueMessage(event, options);
+      if (options.testKind === "pelican" && onProgress) {
+        if (message || !event.position) onProgress({ queuePosition: event.position, message });
+        return;
+      }
+      if (!message) { notice?.remove(); notice = null; return; }
+      if (!notice && typeof document !== "undefined") {
+        const target = document.querySelector?.("#stage, #trace-live .panel-bd, #relay-report, #prompt-reply");
+        if (!target) return;
+        notice = document.createElement("p");
+        notice.className = "note";
+        notice.setAttribute("role", "status");
+        target.prepend(notice);
+      }
+      if (notice) notice.textContent = message;
+    };
     let text = "", status = response.status, pending = "", ended = false, bytes = 0;
     const append = (part) => {
       text += part;
       if (text.length > 5 * 1024 * 1024) throw new Error("接口响应过大，已停止接收。");
-      if (status < 400 && !/^[\s]*[\[{]/.test(text)) parser.push(part);
+      if (!plain && status < 400 && !/^[\s]*[\[{]/.test(text)) parser.push(part);
     };
     const consume = (chunk, final = false) => {
       if (!framed) { append(chunk); return; }
@@ -407,10 +443,17 @@ const Api = {
       for (const line of lines) {
         if (!line.startsWith("data:")) continue;
         const event = JSON.parse(line.slice(5));
-        if (event.type === "status") status = event.status;
+        if (event.type === "waiting" || event.type === "admitted") options.onAdmission?.(event.type);
+        else if (event.type === "queue") updateQueue(event);
+        else if (event.type === "status") status = event.status;
         else if (event.type === "chunk") append(event.text);
         else if (event.type === "end") ended = true;
-        else if (event.type === "error") throw new Error(event.message);
+        else if (event.type === "error") {
+          if (event.code === "site_queue") {
+            throw Object.assign(new Error("本站" + event.message + "。本次不计入评分。"), {code: "site_queue"});
+          }
+          throw new Error(event.message);
+        }
       }
     };
     if (response.body?.getReader) {
@@ -424,10 +467,12 @@ const Api = {
           consume(decoder.decode(part.value, { stream: true }));
         }
         consume(decoder.decode(), true);
-      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-    } else consume(await response.text(), true);
+      } finally { notice?.remove(); await reader.cancel().catch(() => {}); reader.releaseLock(); }
+    } else {
+      try { consume(await response.text(), true); } finally { notice?.remove(); }
+    }
     if (framed && !ended) throw new Error("与网站的连接已中断，请手动重试。");
-    if (status < 400 && text.trim() && !/^[\s]*[\[{]/.test(text)) {
+    if (!plain && status < 400 && text.trim() && !/^[\s]*[\[{]/.test(text)) {
       parser.push("", true);
       text = parser.result(anthropic);
     }
@@ -462,12 +507,14 @@ const Api = {
           method: "POST",
           signal: arguments[0].signal,
           headers: { "Content-Type": "application/json", ...MemberRewards.headers() },
-          body: JSON.stringify({ baseUrl, apiKey, payload: request, ...(long ? { streamResponse: true } : {}) })
+          body: JSON.stringify({ baseUrl, apiKey, payload: request, ...(long ? { streamResponse: true } : { queueEvents: true }),
+            testKind: arguments[0].testKind })
         });
       } catch (err) {
         throw new Error(UI.offlineForward());
       }
-      if (long) return Api.readReply(upstream, anthropic, arguments[0].onProgress);
+      if (long) return Api.readReply(upstream, anthropic, arguments[0].onProgress, arguments[0]);
+      upstream = await Api.queuedReply(upstream, arguments[0]);
       return { status: upstream.status, ok: upstream.ok, text: await upstream.text() };
     }, state, !anthropic);
     const text = response.text;
@@ -501,7 +548,7 @@ const Api = {
       ? Api.messageText((data && data.content) || [])
       : Api.messageText((data && data.choices && data.choices[0] && ((data.choices[0].message && data.choices[0].message.content) || data.choices[0].text)) || "");
     if (arguments[0].requireComplete && (data?.stop_reason === "max_tokens" || data?.choices?.[0]?.finish_reason === "length")) {
-      throw Object.assign(new Error("接口输出被截断，本次回答未用于指纹分析。请检查输出上限后手动重试。"), { code: "output_exhausted" });
+      throw Object.assign(new Error(arguments[0].quiz ? "接口输出被截断，请检查输出上限后重试这一题。" : "接口输出被截断，本次回答未用于指纹分析。请检查输出上限后手动重试。"), { code: "output_exhausted" });
     }
     if (!String(content).trim()) {
       const exhausted = data?.stop_reason === "max_tokens" || data?.choices?.[0]?.finish_reason === "length";
@@ -513,6 +560,7 @@ const Api = {
     return String(content).trim();
   },
   prompt(item) {
+    if (item.format) return item.stem;
     const letters = "ABCD";
     const lines = item.options.map((opt, index) => letters[index] + ". " + opt).join("\n");
     const spec = item.kind === "pelican"
@@ -560,17 +608,33 @@ const Api = {
     const label = { ok: "结构特征较完整", warn: "包含部分结构特征", bad: "结构特征较少", none: "尚无结构分" }[level];
     return { level, label, title: label, desc: "代码结构分只检查页面内容、SVG、circle、线条或路径、代码长度以及动画和画布相关代码。它没有识别画面，也不能单独判断模型身份或是否降智。" };
   },
-  async ask(item, modelId) {
+  parseShortAnswer(content, format) {
+    const raw = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1").trim();
+    if (format === "integer") return /^\d+$/.test(raw) ? raw.replace(/^0+(?=\d)/, "") : null;
+    let value;
+    try { value = JSON.parse(raw); } catch { return null; }
+    const pair = v => Array.isArray(v) && v.length === 2 && v.every(n => Number.isSafeInteger(n) && n >= 0);
+    if (format === "pair" && pair(value)) return JSON.stringify(value);
+    if (format === "moves" && Array.isArray(value) && value.every(pair)) {
+      return JSON.stringify(value.sort((a, b) => a[0] - b[0]));
+    }
+    return null;
+  },
+  async ask(item, modelId, remaining) {
     const cfg = Store.api();
     const model = (cfg.modelOverride || modelId || "").trim();
     const content = await Api.complete({
       baseUrl: cfg.baseUrl,
       apiKey: cfg.apiKey,
       model,
-      system: "你在做单项选择题。只输出一个大写字母 A、B、C 或 D，不要输出解释。",
+      system: item.format ? "请独立推理，不联网、不编程、不调用外部工具。仅按题目格式输出最终答案，不加解释。" : "你在做单项选择题。只输出一个大写字母 A、B、C 或 D，不要输出解释。",
+      requireComplete: !!item.format,
+      remaining,
+      quiz: !!item.format,
       user: Api.prompt(item)
     });
     const compatibility = Api.compatibilityNotes(Api.compatibilityState(cfg.baseUrl, cfg.apiKey, model)).join(" ");
-    return { content, choice: Api.parseChoice(content, item.options.length), compatibility };
+    const choice = item.format ? Api.parseShortAnswer(content, item.format) : Api.parseChoice(content, item.options.length);
+    return { content, choice, compatibility };
   }
 };

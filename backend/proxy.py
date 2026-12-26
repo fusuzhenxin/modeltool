@@ -2,16 +2,59 @@
 import http.client
 import json
 import socket
-import threading
+from contextlib import aclosing, asynccontextmanager
 import time
 import asyncio
 import queue
 from urllib.parse import urlsplit
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from chat_stream import ChatStream, LONG_TIMEOUT, HEARTBEAT, STREAM_HEADERS, frame
+from starlette.concurrency import run_in_threadpool
+from chat_stream import (ChatStream, LONG_TIMEOUT, HEARTBEAT, STREAM_HEADERS, frame,
+                         forward_lane, queue_updates, QueueBusy, QUEUE_TIMEOUT,
+                         reply_frames, request_profile, successful_reply, GENERAL, CYCLING)
 from .runner import resolve_public
 
-_slots = threading.BoundedSemaphore(8)
+
+@asynccontextmanager
+async def peak_history(directory):
+    # Persist only high-water marks. Never write request details or queue identities.
+    path = directory / "queue-peaks.json"
+    lanes = {"general": GENERAL, "cycling": CYCLING}
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        for name, lane in lanes.items():
+            active, waiting = saved[name]
+            with lane.lock:
+                lane.peak = max(lane.peak, int(active))
+                lane.peak_waiting = max(lane.peak_waiting, int(waiting))
+    except (OSError, ValueError, TypeError, KeyError):
+        saved = {}
+
+    def save():
+        nonlocal saved
+        current = {name: [lane.peak, lane.peak_waiting] for name, lane in lanes.items()}
+        if current != saved:
+            try:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(current), encoding="utf-8")
+                tmp.replace(path)
+                saved = current
+            except OSError:
+                pass  # Retry later without interrupting testing.
+
+    async def poll():
+        while True:
+            await asyncio.sleep(10)
+            if any(saved.get(name) != [lane.peak, lane.peak_waiting] for name, lane in lanes.items()):
+                await run_in_threadpool(save)
+
+    task = asyncio.create_task(poll())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await run_in_threadpool(save)
 
 
 def observe_success(observer, status, body):
@@ -70,7 +113,6 @@ async def live_events(stream, observer=None):
                 if event['type']=='status':status=event['status']
                 elif event['type']=='chunk':chunks.append(event['text'])
                 elif event['type']=='end':
-                    from starlette.concurrency import run_in_threadpool
                     await run_in_threadpool(observe_success,observer,status,''.join(chunks).encode())
             yield frame(event)
             last = time.monotonic()
@@ -80,25 +122,71 @@ async def live_events(stream, observer=None):
         stream.close()
 
 
-def forward_browser(kind, raw, observer=None):
+async def queued_events(lane, kind, data, size, observer, streaming, owner):
     import serve
-    if not _slots.acquire(blocking=False):
-        return JSONResponse({"error": {"message": "检测请求较多，请稍后重试"}}, status_code=429)
-    connection = None
-    handed_off = False
-    started = time.monotonic()
+    profile = request_profile(kind, data)
+    try:
+        with lane.reserve(size, profile, owner) as position:
+            for update in queue_updates(position, LONG_TIMEOUT if streaming else QUEUE_TIMEOUT):
+                if update:
+                    yield update
+                await asyncio.sleep(.1)
+            if not streaming:
+                response = await run_in_threadpool(forward_browser, kind, data, observer)
+                for event in reply_frames(response.status_code, response.body):
+                    yield event
+                position.success = successful_reply(kind, response.status_code, response.body)
+                return
+            # Start the generation timeout only after leaving the queue.
+            stream = ChatStream(data, serve.target_url, resolve_public)
+            async with aclosing(live_events(stream, observer)) as events:
+                async for event in events:
+                    yield event
+            position.success = stream.succeeded
+    except QueueBusy as exc:
+        yield frame({"type": "error", "code": "site_queue", "message": str(exc)})
+
+
+async def dispatch_browser(request, kind, raw, observer=None, owner=None):
     try:
         data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get("payload"), dict):
             raise ValueError()
-        base, key = str(data.get("baseUrl", "")), str(data.get("apiKey", ""))
-        if len(base) > 500 or len(key) > 1000:
+        if len(str(data.get("baseUrl", ""))) > 500 or len(str(data.get("apiKey", ""))) > 1000:
             raise ValueError()
-        if kind == "chat" and data.get("streamResponse") is True:
-            stream = ChatStream(data, serve.target_url, resolve_public, _slots.release)
-            response = StreamingResponse(live_events(stream, observer), media_type="text/event-stream", headers=STREAM_HEADERS)
-            handed_off = True
+    except (ValueError, RecursionError):
+        return JSONResponse({"error": {"message": "检测请求格式不正确"}}, status_code=400)
+    lane = forward_lane(kind, data)
+    streaming = kind == "chat" and data.get("streamResponse") is True
+    if streaming or (data.get("queueEvents") is True and lane.needs_queue(owner)):
+        return StreamingResponse(queued_events(lane, kind, data, len(raw), observer, streaming, owner),
+                                 media_type="text/event-stream", headers=STREAM_HEADERS)
+    try:
+        with lane.reserve(len(raw), request_profile(kind, data), owner) as position:
+            deadline = time.monotonic() + QUEUE_TIMEOUT
+            queued = position()
+            while position():
+                if await request.is_disconnected():
+                    return Response(status_code=499)
+                if time.monotonic() >= deadline:
+                    raise QueueBusy("等待检测名额超时，请稍后重试")
+                await asyncio.sleep(.2)
+            if queued and await request.is_disconnected():
+                return Response(status_code=499)
+            response = await run_in_threadpool(forward_browser, kind, data, observer)
+            position.success = successful_reply(kind, response.status_code, response.body)
             return response
+    except QueueBusy as exc:
+        error = {"status": 429, "error": str(exc)} if kind == "probe" else {"error": {"message": str(exc)}}
+        return JSONResponse(error, status_code=429, headers={"Retry-After": "5", "X-ModelTool-Queue": "busy"})
+
+
+def forward_browser(kind, data, observer=None):
+    import serve
+    connection = None
+    started = time.monotonic()
+    try:
+        base, key = str(data.get("baseUrl", "")), str(data.get("apiKey", ""))
         url = serve.target_url(base)
         address = resolve_public(url)
         parsed = urlsplit(url)
@@ -106,14 +194,15 @@ def forward_browser(kind, raw, observer=None):
         headers = {"Content-Type": "application/json"}
         headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"} if anthropic else {"Authorization": "Bearer " + key})
         connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
-        connection = connection_type(parsed.hostname, parsed.port, timeout=120)
+        token_sample = kind == "chat" and data.get("testKind") == "token"
+        connection = connection_type(parsed.hostname, parsed.port, timeout=30 if token_sample else 120)
         connection._create_connection = lambda target, timeout, source_address=None, **kw: socket.create_connection((address, target[1]), timeout, source_address)
         connection.request("POST", parsed.path or "/", json.dumps(data["payload"]).encode(), headers)
         upstream = connection.getresponse()
         status, kept = upstream.status, dict(upstream.headers)
         chunks, size = [], 0
         while True:
-            remaining = 180 - (time.monotonic() - started)
+            remaining = (30 if token_sample else 180) - (time.monotonic() - started)
             if remaining <= 0:
                 raise TimeoutError()
             if connection.sock:
@@ -149,5 +238,3 @@ def forward_browser(kind, raw, observer=None):
     finally:
         if connection:
             connection.close()
-        if not handed_off:
-            _slots.release()

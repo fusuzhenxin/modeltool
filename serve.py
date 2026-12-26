@@ -4,6 +4,7 @@ import json
 import mimetypes
 import os
 import re
+import select
 import socket
 import threading
 import time
@@ -18,6 +19,8 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from backend import trace_shares
+from chat_stream import (ChatStream, STREAM_HEADERS, forward_lane, queue_updates, QueueBusy,
+                         QUEUE_TIMEOUT, LONG_TIMEOUT, reply_frames, request_profile, successful_reply)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PORT = 8766
@@ -801,7 +804,7 @@ class Handler(SimpleHTTPRequestHandler):
         started = time.time()
         upstream_headers = {}
         try:
-            with urlopen(req, timeout=None) as resp:
+            with urlopen(req, timeout=30 if data.get("testKind") == "token" else None) as resp:
                 body = resp.read()
                 status = resp.status
                 upstream_headers = dict(resp.headers)
@@ -836,39 +839,77 @@ class Handler(SimpleHTTPRequestHandler):
             return
         length = int(self.headers.get("Content-Length", "0") or 0)
         raw = self.rfile.read(length)
-        if path == "/api/chat":
-            try:
-                data = json.loads(raw)
-            except ValueError:
-                data = {}
-            if isinstance(data, dict) and data.get("streamResponse") is True and isinstance(data.get("payload"), dict):
-                from chat_stream import ChatStream, STREAM_HEADERS
-                def resolve(url):
-                    _reject_private_target(url)
-                    return None
-                stream = ChatStream(data, target_url, resolve)
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                for key, value in STREAM_HEADERS.items():
-                    self.send_header(key, value)
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.close_connection = True
-                events = stream.events()
-                try:
-                    for event in events:
-                        self.wfile.write(event); self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-                finally:
-                    events.close()
-                return
-        status, body = api_post(path, raw)
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict) or not isinstance(data.get("payload"), dict):
+                raise ValueError()
+        except (ValueError, RecursionError):
+            return self._share_response(400, json.dumps({"error": {"message": "检测请求格式不正确"}}), "application/json")
+        kind = path.rsplit("/", 1)[-1]
+        queue_busy = False
+        try:
+            lane = forward_lane(kind, data)
+            profile = request_profile(kind, data)
+            with lane.reserve(length, profile, self.client_address[0]) as position:
+                streaming = kind == "chat" and data.get("streamResponse") is True
+                if streaming or (data.get("queueEvents") is True and position()):
+                    return self._queued_stream(data, position, None if streaming else (path, raw))
+                deadline = time.monotonic() + QUEUE_TIMEOUT
+                while position():
+                    if time.monotonic() >= deadline:
+                        raise QueueBusy("等待检测名额超时，请稍后重试")
+                    if select.select([self.connection], [], [], .2)[0]:
+                        return
+                status, body = api_post(path, raw)
+                position.success = successful_reply(kind, status, body)
+        except QueueBusy as exc:
+            status = 429
+            queue_busy = True
+            error = {"status": 429, "error": str(exc)} if kind == "probe" else {"error": {"message": str(exc)}}
+            body = json.dumps(error).encode()
         self.send_response(status)
+        if queue_busy:
+            self.send_header("X-ModelTool-Queue", "busy")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _queued_stream(self, data, position, plain_request):
+        from chat_stream import frame
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        for key, value in STREAM_HEADERS.items():
+            self.send_header(key, value)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for update in queue_updates(position, QUEUE_TIMEOUT if plain_request else LONG_TIMEOUT):
+                if update:
+                    self.wfile.write(update)
+                    self.wfile.flush()
+                if select.select([self.connection], [], [], .1)[0]:
+                    return
+            if plain_request:
+                status, body = api_post(*plain_request)
+                for event in reply_frames(status, body):
+                    self.wfile.write(event)
+                position.success = successful_reply(plain_request[0].split("/")[-1], status, body)
+                return
+            stream = ChatStream(data, target_url, _reject_private_target)
+            events = stream.events()
+            try:
+                for event in events:
+                    self.wfile.write(event)
+                    self.wfile.flush()
+                position.success = stream.succeeded
+            finally:
+                events.close()
+        except QueueBusy as exc:
+            self.wfile.write(frame({"type": "error", "code": "site_queue", "message": str(exc)}))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def log_message(self, fmt, *args):
         print("REQ", fmt % args, flush=True)

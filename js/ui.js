@@ -78,7 +78,7 @@ const UI = {
     return `<svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ""}</svg>`;
   },
   diffLabel(key) {
-    return { easy: "简单", medium: "中等", hard: "困难" }[key] || "中等";
+    return { easy: "简单", medium: "中等", hard: "困难", original: "原题" }[key] || "中等";
   },
   statusBadge(status) {
     const map = {

@@ -86,37 +86,59 @@ def enqueue(db, spec, actor, schedule_id=None, con=None):
 
 
 def tick(db):
+    current = now()
+    with db.connect() as con:
+        heartbeat = con.execute("SELECT heartbeat FROM worker WHERE id=1").fetchone()
+        heartbeat_due = not heartbeat or current - heartbeat[0] >= 20
+        paused = db.get("settings", "site", con)["paused"]
+        expired = con.execute("SELECT 1 FROM jobs WHERE status='running' AND lease<? LIMIT 1", (current,)).fetchone()
+        due_schedule = None if paused else con.execute("""SELECT 1 FROM entities WHERE kind='schedules'
+            AND json_extract(data,'$.enabled')=1
+            AND json_extract(data,'$.next_run') IS NOT NULL
+            AND CAST(json_extract(data,'$.next_run') AS REAL)<=? LIMIT 1""", (current,)).fetchone()
+        if not (heartbeat_due or expired or due_schedule):
+            return
+
     with db.connect(write=True) as con:
-        con.execute("INSERT INTO worker VALUES(1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (now(),))
+        current = now()
+        heartbeat = con.execute("SELECT heartbeat FROM worker WHERE id=1").fetchone()
+        if not heartbeat or current - heartbeat[0] >= 20:
+            con.execute("INSERT INTO worker VALUES(1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (current,))
         # Expired work never silently bills another test; an explicit retry creates a fresh job.
-        con.execute("UPDATE jobs SET status='interrupted',ended=?,error='检测进程意外停止，请检查后手动重试' WHERE status='running' AND lease<?", (now(), now()))
+        con.execute("UPDATE jobs SET status='interrupted',ended=?,error='检测进程意外停止，请检查后手动重试' WHERE status='running' AND lease<?", (current, current))
         if db.get("settings", "site", con)["paused"]:
             return
         for schedule in db.list("schedules", con):
-            if not schedule["enabled"] or schedule.get("next_run") is None or schedule["next_run"] > now():
+            if not schedule["enabled"] or schedule.get("next_run") is None or schedule["next_run"] > current:
                 continue
             try:
                 enqueue(db, schedule, "scheduler", schedule["id"], con)
                 schedule["last_error"] = ""
                 if schedule.get("schedule_mode") == "once":
-                    schedule.update(enabled=False, next_run=None, completed_at=now())
+                    schedule.update(enabled=False, next_run=None, completed_at=current)
             except ValueError as exc:
                 schedule["last_error"] = str(exc)
             mode = schedule.get("schedule_mode", "interval")
             if mode == "once" and schedule["enabled"]:
                 # Retain a due one-off plan when a matching task is still active.
-                schedule["next_run"] = now() + 60
+                schedule["next_run"] = current + 60
             elif mode == "daily":
                 from .scheduling import next_daily
-                schedule["next_run"] = next_daily(schedule["daily_time"], now())
+                schedule["next_run"] = next_daily(schedule["daily_time"], current)
             elif mode == "interval":
                 # Missed intervals are skipped, never replayed as a burst.
-                schedule["next_run"] = now() + schedule["interval_minutes"] * 60
+                schedule["next_run"] = current + schedule["interval_minutes"] * 60
             db.save("schedules", schedule["id"], schedule, con)
 
 
 def work_once(db, transport=None):
     tick(db)
+    # Most polls are idle. Avoid taking SQLite's single-writer lock just to discover
+    # an empty queue; the queued row is still rechecked atomically below before claim.
+    with db.connect() as con:
+        if db.get("settings", "site", con)["paused"] or not con.execute(
+                "SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone():
+            return False
     with db.connect(write=True) as con:
         if db.get("settings", "site", con)["paused"]:
             return False

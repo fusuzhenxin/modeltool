@@ -8,7 +8,7 @@ const { webcrypto } = require("node:crypto");
 const root = path.join(__dirname, "..");
 const bank = JSON.parse(fs.readFileSync(path.join(root, "data/lm-fingerprint-bank.json"), "utf8"));
 
-function client() {
+function client(fixedChallenges) {
   const storage = new Map();
   const requests = [];
   const context = vm.createContext({
@@ -37,6 +37,10 @@ function client() {
   for (const file of ["report-quality", "data", "engine", "vendor/modeltrace-core", "vendor/lm-fingerprint-core", "vendor/token-fingerprint-core", "token-trace", "trace", "poster"]) {
     vm.runInContext(fs.readFileSync(path.join(root, "js/" + file + ".js"), "utf8"), context, { filename: file + ".js" });
   }
+  if (fixedChallenges) {
+    context.fixedChallenges = fixedChallenges;
+    vm.runInContext("LMFingerprintCore = { ...LMFingerprintCore, generateChallenges: count => fixedChallenges.slice(0, count) }", context);
+  }
   return { ...vm.runInContext("({ Trace, Api, Poster })", context), requests, storage };
 }
 
@@ -45,21 +49,21 @@ function answer(seed = 0) {
   return Array.from({ length: 330 }, (_, index) => ((index * 73 + seed * 41) % 355) + 1).join(", ");
 }
 
-test("保留原有型号与顺序，仅补充 GPT 高推理档样本，Helium 保留独立路由", async () => {
+test("保留原有型号与顺序、GPT 高推理档样本和 Helium 独立路由", async () => {
   const { Trace, Api } = client();
   const core = vm.runInNewContext(fs.readFileSync(path.join(root, "js/vendor/lm-fingerprint-core.js"), "utf8") +
     "\nLMFingerprintCore", { TextDecoder });
   const previous = core.decodeDetector(fs.readFileSync(path.join(root, "vendor/lm-detector/previous-detector-6f3c24bc8493.bin")));
   await Trace.loadBank();
   assert.equal(previous.model_ids.length, 86);
-  assert.deepEqual(bank.models.map(m => m.id), Array.from(previous.model_ids));
+  assert.deepEqual(bank.models.slice(0, previous.model_ids.length).map(m => m.id), Array.from(previous.model_ids));
   const additions = new Map([["gpt-6-astra", 144], ["gpt-6.2-astra", 72], ["gpt-6.2-sol", 72], ["gpt-6.3-astra", 72]]);
-  bank.models.forEach((model, i) => {
+  bank.models.slice(0, previous.model_ids.length).forEach((model, i) => {
     assert.equal(model.response_count, previous.response_counts[i] + (additions.get(model.id) || 0), model.id);
   });
-  assert.equal(bank.models.reduce((n, m) => n + m.response_count, 0), 4141);
+  assert.equal(bank.models.reduce((n, m) => n + m.response_count, 0), 4285);
   assert.equal(bank.sources.huaweicloud, 72);
-  assert.equal(bank.models.length, 86);
+  assert.equal(bank.models.length, 90);
   assert.equal(bank.models[85].id, "gemini-helium");
   assert.equal(bank.models[85].response_count, 144);
   assert.equal(Trace.baselineId("google/gemini-helium"), "gemini-helium");
@@ -68,8 +72,33 @@ test("保留原有型号与顺序，仅补充 GPT 高推理档样本，Helium �
   Api.complete = async ({ model }) => { calls.push(model); return answer(calls.length); };
   const result = await Trace.run("google/gemini-helium");
   assert.equal(result.baseline_model, "gemini-helium");
-  assert.equal(result.model_count, 86);
+  assert.equal(result.model_count, bank.models.length);
   assert.deepEqual(calls, Array(3).fill("google/gemini-helium"));
+});
+
+test("四个新增型号在 API 和手动检测中使用同一份指纹库", async () => {
+  const challenges = Array.from({ length: 6 }, (_, i) => ({ prompt: `probe-${i}`, expected_count: 300 + i }));
+  const { Trace, Api } = client(challenges);
+  await Trace.loadBank();
+  const previous = JSON.parse(fs.readFileSync(path.join(root, "vendor/lm-detector/previous-bank-b02a3f0ab6df.json"), "utf8"));
+  assert.deepEqual(bank.models.slice(0, previous.models.length), previous.models);
+  const ids = ["claude-opus-5.6", "claude-sonnet-5.6", "mistral-5-flash", "mistral-5-nano"];
+  assert.deepEqual(bank.models.slice(previous.models.length).map(m => m.id), ids);
+  for (const id of ids) {
+    assert.equal(bank.models.find(m => m.id === id).response_count, 36);
+    assert.equal(Trace.baselineId(id.replace(".", "-")), id);
+    const answers = [answer(1), answer(2), answer(3)];
+    let calls = 0;
+    Api.complete = async ({ model }) => { assert.equal(model, id); return answers[calls++]; };
+    const api = await Trace.run(id);
+    assert.equal(calls, 3);
+    Object.assign(Trace.manual(), { claimed: id, answers });
+    const manual = await Trace.analyzeManual();
+    assert.equal(api.baseline_model, id);
+    assert.equal(manual.baseline_model, id);
+    assert.equal(api.prediction, manual.prediction);
+    assert.equal(api.probability, manual.probability);
+  }
 });
 
 test("三份回答启用前四候选重排及对应校准，部分回答保留初排且无概率", async () => {
@@ -77,7 +106,7 @@ test("三份回答启用前四候选重排及对应校准，部分回答保留�
     "\nLMFingerprintCore", { TextDecoder, atob });
   const detector = core.decodeDetector(fs.readFileSync(path.join(root, bank.detector_file)));
   assert.equal(detector.rerank_version, 2);
-  assert.equal(detector.rerank.length, 86);
+  assert.equal(detector.rerank.length, bank.models.length);
   assert.ok(detector.rerank.every(group => group[0] > 0));
   assert.equal(detector.source_reference_sha256, bank.source.reference_sha256);
   const samples = [1, 2, 3].map(i => ({ text: answer(i), expected_count: 310 }));

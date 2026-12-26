@@ -39,7 +39,8 @@ def create_app(data_dir=None, *, member_mail_sender=None):
     db = Database(data_dir)
     @asynccontextmanager
     async def lifespan(app):
-        async with mailing.lifespan(db)(app):
+        from .proxy import peak_history
+        async with peak_history(db.directory), mailing.lifespan(db)(app):
             async with indexing.lifespan(db)(app):
                 async with lottery.lifespan(db):
                     yield
@@ -78,7 +79,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
             request._body = b"".join(body)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Referrer-Policy"] = "no-referrer" if request.url.path.startswith("/api/member/oauth/") else "same-origin"
         response.headers["X-Frame-Options"] = "DENY" if request.url.path.startswith(("/admin", "/sponsor")) else "SAMEORIGIN"
         if request.url.path.startswith(("/api/", "/admin", "/sponsor")):
             response.headers["Cache-Control"] = "no-store, no-transform" if response.headers.get("X-ModelTool-Stream") == "1" else "no-store"
@@ -174,27 +175,104 @@ def create_app(data_dir=None, *, member_mail_sender=None):
         return {"ok": True}
 
     def list_jobs(limit=300):
+        from .executions import describe
         with db.connect() as con:
             rows = [dict(r) for r in con.execute("SELECT * FROM jobs WHERE json_extract(config,'$.execution_id') IS NULL ORDER BY created DESC LIMIT ?", (limit,))]
             for row in rows:
                 row["exclusion"] = db.get("job_exclusions", row["id"], con)
                 row["kind"] = json.loads(row.pop("config"))["kind"]
                 row["scores"] = []
-                report = db.get("reports", row["report_id"], con) if row["status"] == "done" and row["report_id"] else None
-                if not report:
-                    continue
-                result = report["result"]
-                for label, value in (
-                    ("接口功能", result.get("score")),
-                    ("糖果" if row["kind"] == "site_candy" else "能力", (result.get("ability") or {}).get("score")),
-                    ("作品结构", (result.get("artwork") or {}).get("score")),
-                ):
-                    if isinstance(value, (int, float)) and not isinstance(value, bool):
-                        row["scores"].append({"label": label, "value": value})
-            from .executions import describe
             keys = con.execute("SELECT id FROM entities WHERE kind='executions' ORDER BY created DESC LIMIT ?", (limit,)).fetchall()
             rows.extend(describe(db, row[0], con) for row in keys)
+            report_ids = list(dict.fromkeys(row["report_id"] for row in rows if row.get("report_id")))
+            if report_ids:
+                placeholders = ",".join("?" for _ in report_ids)
+                summaries = con.execute("SELECT id,json_extract(data,'$.result.score'),json_extract(data,'$.result.ability.score'),json_extract(data,'$.result.artwork.score') FROM report_summaries WHERE id IN (" + placeholders + ")", report_ids)
+                score_map = {r[0]: r[1:] for r in summaries}
+                for row in rows:
+                    values = score_map.get(row.get("report_id"))
+                    if values:
+                        row["scores"] = [{"label": label, "value": value} for label, value in zip(
+                            ("接口功能", "糖果" if row.get("kind") == "site_candy" else "能力", "作品结构"), values)
+                            if isinstance(value, (int, float)) and not isinstance(value, bool)]
         return sorted(rows, key=lambda row: row["created"], reverse=True)[:limit]
+
+    def recent_job_page(page=1, page_size=20, status="", model="", kind="", q=""):
+        from .executions import describe
+        # Unary + strips TEXT affinity from the outer ID so SQLite can use jobs_execution.
+        filters, params = [], []
+        if status:
+            filters.append("u.status=?")
+            params.append(status)
+        if model:
+            filters.append("((u.type='job' AND u.model=?) OR (u.type='execution' AND EXISTS (SELECT 1 FROM jobs child WHERE json_extract(child.config,'$.execution_id')=+u.id AND child.model=?)))")
+            params.extend((model, model))
+        if kind:
+            filters.append("((u.type='job' AND u.kind=?) OR (u.type='execution' AND EXISTS (SELECT 1 FROM jobs child WHERE json_extract(child.config,'$.execution_id')=+u.id AND json_extract(child.config,'$.kind')=?)))")
+            params.extend((kind, kind))
+        if q.strip():
+            filters.append("instr(u.search_text,?)>0")
+            params.append(q.strip().lower())
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        cte = """WITH group_counts AS (
+            SELECT json_extract(config,'$.execution_id') AS execution_id,count(*) AS total,
+                sum(status='running') AS running,sum(status='queued') AS queued,
+                sum(status='done') AS done,sum(status='failed') AS failed,
+                sum(status='interrupted') AS interrupted,sum(status='cancelled') AS cancelled
+            FROM jobs WHERE json_extract(config,'$.execution_id') IS NOT NULL
+            GROUP BY json_extract(config,'$.execution_id')
+        ), units AS (
+            SELECT j.id,'job' AS type,j.created,j.station_id,j.model,json_extract(j.config,'$.kind') AS kind,j.status,
+                j.started,j.ended,j.lease,j.cancel,j.error,j.report_id,j.config,j.schedule_id,j.attempts,
+                lower(j.id||' '||j.model||' '||j.error||' '||COALESCE(json_extract(s.data,'$.name'),'')||' '||COALESCE(json_extract(s.data,'$.domain'),'')) AS search_text
+            FROM jobs j LEFT JOIN entities s ON s.kind='stations' AND s.id=j.station_id
+            WHERE json_extract(j.config,'$.execution_id') IS NULL
+            UNION ALL
+            SELECT e.id,'execution' AS type,CAST(json_extract(e.data,'$.created') AS REAL),json_extract(e.data,'$.station_id'),
+                COALESCE((SELECT child.model FROM jobs child WHERE json_extract(child.config,'$.execution_id')=+e.id ORDER BY json_extract(child.config,'$.execution_index') LIMIT 1),''),
+                COALESCE(json_extract(e.data,'$.snapshot.kind'),''),
+                CASE WHEN g.running>0 THEN 'running' WHEN g.queued>0 THEN 'queued'
+                    WHEN g.done=g.total THEN 'done' WHEN g.done>0 THEN 'partial'
+                    WHEN g.failed>0 THEN 'failed' WHEN g.interrupted>0 THEN 'interrupted' ELSE 'cancelled' END,
+                NULL,NULL,NULL,0,'',NULL,'{}',NULL,0,
+                lower(e.id||' '||e.data||' '||COALESCE(s.data,'')||' '||COALESCE((SELECT group_concat(child.model||' '||child.error||' '||json_extract(child.config,'$.kind'),' ') FROM jobs child WHERE json_extract(child.config,'$.execution_id')=+e.id),''))
+            FROM entities e JOIN group_counts g ON g.execution_id=e.id
+            LEFT JOIN entities s ON s.kind='stations' AND s.id=json_extract(e.data,'$.station_id')
+            WHERE e.kind='executions'
+        )"""
+        clause = " FROM units AS u" + where
+        with db.connect() as con:
+            total = con.execute(cte + " SELECT count(*)" + clause, params).fetchone()[0]
+            pages = max(1, (total + page_size - 1) // page_size)
+            page = min(page, pages)
+            items = [dict(row) for row in con.execute(cte + " SELECT id,type,created,station_id,model,kind,status,started,ended,lease,cancel,error,report_id,config,schedule_id,attempts" + clause + " ORDER BY created DESC,id DESC LIMIT ? OFFSET ?", [*params, page_size, (page - 1) * page_size])]
+            for row in items:
+                if row["type"] == "execution":
+                    key = row["id"]
+                    row.clear()
+                    row.update(describe(db, key, con))
+                else:
+                    row.pop("config", None)
+            report_ids = [row["report_id"] for row in items if row.get("type") == "job" and row.get("report_id")]
+            if report_ids:
+                placeholders = ",".join("?" for _ in report_ids)
+                scores = con.execute("SELECT id,json_extract(data,'$.result.score'),json_extract(data,'$.result.ability.score'),json_extract(data,'$.result.artwork.score') FROM report_summaries WHERE id IN (" + placeholders + ")", report_ids)
+                score_map = {r[0]: r[1:] for r in scores}
+                for row in items:
+                    if row.get("type") != "job":
+                        continue
+                    values = score_map.get(row.get("report_id"), ())
+                    row["scores"] = [{"label": label, "value": value} for label, value in zip(
+                        ("接口功能", "糖果" if row["kind"] == "site_candy" else "能力", "作品结构"), values)
+                        if isinstance(value, (int, float)) and not isinstance(value, bool)]
+                    exclusion = db.get("job_exclusions", row["id"], con)
+                    row["exclusion"] = exclusion
+            for row in items:
+                row.pop("type", None)
+            models = [row[0] for row in con.execute("SELECT DISTINCT model FROM jobs ORDER BY model")]
+            kinds = [row[0] for row in con.execute("SELECT DISTINCT json_extract(config,'$.kind') FROM jobs WHERE json_extract(config,'$.kind') IS NOT NULL ORDER BY 1")]
+        return {"items": items, "total": total, "page": page, "pages": pages, "page_size": page_size,
+                "models": models, "kinds": kinds}
 
     @app.get("/api/admin/test-options")
     def test_options(user=Depends(session)):
@@ -207,6 +285,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
 
     @app.get("/api/admin/dashboard")
     def dashboard(user=Depends(session)):
+        from chat_stream import GENERAL, CYCLING
         with db.connect() as con:
             usage = dict(con.execute("SELECT COUNT(*) AS calls,COALESCE(SUM(tokens),0) AS tokens,COALESCE(SUM(CASE WHEN actual=0 THEN 1 ELSE 0 END),0) AS estimated_calls FROM usage WHERE day=?", (day(),)).fetchone())
             counts = {r["status"]: r["count"] for r in con.execute("""SELECT status,count(*) AS count FROM (
@@ -216,8 +295,10 @@ def create_app(data_dir=None, *, member_mail_sender=None):
                 FROM jobs GROUP BY coalesce(json_extract(config,'$.execution_id'),id)) GROUP BY status""")}
             worker = con.execute("SELECT heartbeat FROM worker WHERE id=1").fetchone()
             audit = [dict(r) for r in con.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 20")]
-        reports = list(db.report_rows(summary=True))
-        return {"day": day(), "usage": usage, "jobs": counts, "stations": len(db.list("stations")), "reports": {state: sum(r["status"] == state for r in reports) for state in ("draft", "published", "rejected")}, "settings": db.get("settings", "site"), "worker": {"online": bool(worker and now() - worker[0] < 100), "heartbeat": worker[0] if worker else None}, "recent_jobs": list_jobs(6), "audit": audit}
+            report_counts = {state: count for state, count in con.execute(
+                "SELECT json_extract(data,'$.status'),count(*) FROM report_summaries GROUP BY json_extract(data,'$.status')")}
+        queues = {"general": GENERAL.snapshot(), "cycling": CYCLING.snapshot()}
+        return {"queues": queues, "day": day(), "usage": usage, "jobs": counts, "stations": len(db.list("stations")), "reports": {state: report_counts.get(state, 0) for state in ("draft", "published", "rejected")}, "settings": db.get("settings", "site"), "worker": {"online": bool(worker and now() - worker[0] < 100), "heartbeat": worker[0] if worker else None}, "recent_jobs": list_jobs(6), "audit": audit}
 
     @app.get("/api/admin/settings")
     def get_settings(user=Depends(session)):
@@ -234,8 +315,13 @@ def create_app(data_dir=None, *, member_mail_sender=None):
         return spec
 
     @app.get("/api/admin/jobs")
-    def jobs(user=Depends(session)):
-        return list_jobs()
+    def jobs(page: int | None = Query(None, ge=1), page_size: int = Query(20, ge=1, le=200),
+             status: str = Query("", pattern="^(|queued|running|done|partial|failed|cancelled|interrupted)$"),
+             model: str = Query("", max_length=200), kind: str = Query("", max_length=40),
+             q: str = Query("", max_length=200), user=Depends(session)):
+        if page is None:
+            return list_jobs()
+        return recent_job_page(page, page_size, status, model, kind, q)
 
     @app.get("/api/admin/job-history")
     def job_history(page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=200),
@@ -317,7 +403,12 @@ def create_app(data_dir=None, *, member_mail_sender=None):
         return {"id": new_key}
 
     @app.get("/api/admin/reports")
-    def reports(user=Depends(session)):
+    def reports(page: int | None = Query(None, ge=1), page_size: int = Query(20, ge=1, le=200),
+                status: str = Query("", max_length=20), q: str = Query("", max_length=200), user=Depends(session)):
+        if page is not None:
+            if status and status not in ("draft", "published", "rejected"):
+                raise HTTPException(422, "无效的报告状态")
+            return db.report_summary_page(page, page_size, status, q)
         return [{k: v for k, v in r.items() if k != "result"} | {"model": r["result"]["model"], "time": r["result"]["time"], "level": r["result"]["level"], "score": r["result"].get("score"), "ability": r["result"].get("ability"), "identity": r["result"].get("identity"), "test_name": r["result"].get("test_name"), "kind": r["result"].get("kind"), "artwork": {k: v for k, v in r["result"].get("artwork", {}).items() if k != "html"}} for r in db.report_rows(summary=True)]
 
     def artwork_response(key, public=False):
@@ -640,10 +731,11 @@ def create_app(data_dir=None, *, member_mail_sender=None):
     async def legacy_proxy(legacy: str, request: Request):
         if legacy not in ("chat", "probe"):
             raise HTTPException(404, "接口不存在")
-        from .proxy import forward_browser
-        observer = members.test_observer(db, request)
+        from .proxy import dispatch_browser
+        owner = await run_in_threadpool(members.forward_owner, db, request)
+        observer = await run_in_threadpool(members.test_observer, db, request) if request.headers.get("x-member-test") else None
         raw = await request.body()
-        return await run_in_threadpool(forward_browser, legacy, raw, observer) if observer else await run_in_threadpool(forward_browser, legacy, raw)
+        return await dispatch_browser(request, legacy, raw, observer, owner)
 
     @app.get("/media/{filename}")
     def media(filename: str):
@@ -702,13 +794,14 @@ def create_app(data_dir=None, *, member_mail_sender=None):
             return Response(text, media_type=mimetypes.guess_type(str(full))[0] or "text/plain")
         if path == "data/lm-fingerprint-bank.json":
             # Cached clients must use the bank that matches their detector code.
-            previous = {"20261217-f9fd532": "4297e129e76b", "20261219-helium": "6f3c24bc8493"}
+            previous = {"20261217-f9fd532": "4297e129e76b", "20261219-helium": "6f3c24bc8493",
+                        "20261219-rerank2": "b02a3f0ab6df"}
             version = previous.get(request.query_params.get("v"))
             if version:
                 return FileResponse(ROOT / "vendor/lm-detector" / f"previous-bank-{version}.json")
         if path == "data/lm-fingerprint-detector.bin":
             version = request.query_params.get("v")
-            if version in ('0dd5c242c23e', '46b98a085135', '4297e129e76b', '6f3c24bc8493'):
+            if version in ('0dd5c242c23e', '46b98a085135', '4297e129e76b', '6f3c24bc8493', 'b02a3f0ab6df'):
                 return FileResponse(ROOT / "vendor/lm-detector" / f"previous-detector-{version}.bin")
         return FileResponse(full)
 

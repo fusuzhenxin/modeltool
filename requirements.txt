@@ -3,3 +3,4 @@ uvicorn==0.51.0
 httpx==0.28.1
 cryptography==50.0.0
 Pillow==12.3.0
+PyJWT==2.13.0

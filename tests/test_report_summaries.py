@@ -44,6 +44,23 @@ class ReportSummariesTests(unittest.TestCase):
         with self.db.connect() as con:
             self.assertEqual(json.loads(con.execute("SELECT data FROM entities WHERE id='r'").fetchone()[0]), self.report)
 
+    def test_report_summary_page_filters_and_limits_decoded_rows(self):
+        for key, status, model in (("r1", "draft", "Model Alpha"), ("r2", "published", "Model Beta"), ("r3", "draft", "Model Gamma")):
+            report = json.loads(json.dumps(self.report))
+            report["status"] = status
+            report["result"]["model"] = model
+            self.db.save("reports", key, report)
+        page = self.db.report_summary_page(page=1, page_size=2)
+        self.assertEqual((page["total"], page["pages"], len(page["items"])), (3, 2, 2))
+        self.assertNotIn("result", page["items"][0])
+        self.assertNotIn("private-code", json.dumps(page))
+        draft = self.db.report_summary_page(page=1, page_size=20, status="draft")
+        self.assertEqual(draft["total"], 2)
+        self.assertEqual({item["status"] for item in draft["items"]}, {"draft"})
+        searched = self.db.report_summary_page(page=1, page_size=20, search="model beta")
+        self.assertEqual([item["id"] for item in searched["items"]], ["r2"])
+        self.assertEqual(self.db.report_summary_page(page=99, page_size=2)["page"], 2)
+
     def test_review_update_rollback_and_delete_are_synchronous_across_instances(self):
         self.db.save("reports", "r", self.report)
         other = Database(self.temp.name)
@@ -110,6 +127,6 @@ class ReportSummariesTests(unittest.TestCase):
         self.assertEqual(result['reason'],'outside_library')
         self.assertEqual(upgraded.get('reports','r'),before)
         with upgraded.connect() as con:
-            self.assertEqual(con.execute("SELECT json_extract(trace_summary,'$.projection_version') FROM report_summaries WHERE id='r'").fetchone()[0],2)
+            self.assertEqual(con.execute("SELECT json_extract(trace_summary,'$.projection_version') FROM report_summaries WHERE id='r'").fetchone()[0],3)
         restarted=Database(self.temp.name)
         self.assertEqual(list(restarted.report_rows(summary=True))[0]['result']['identity'],result)

@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/Ikaleio/dubias",
-  "revision": "9db0f219503bbad738f98d26624992486e47108a",
+  "revision": "32eb2a4ab5052ee648ec32db6a07c2b5c35c7a11",
   "license": "MIT",
   "legacy": {
     "models": [
@@ -11,9 +11,9 @@
     "bank_sha256": "b9468c3c61ef3457156ae6f2b6a46a0578f99c40b1c9e5f5fd92c1c4e198cd5d"
   },
   "combined": {
-    "reference_sha256": "3b4a5a9633832317d46fef3147485e35f9c6acd0bb4d8f2803b78f40759cde62",
-    "detector_sha256": "b02a3f0ab6dfb43a846a9db2d602b4a425d419abe432624de322639636c98c56",
-    "calibration_run": "20261219T141659047Z-7aac25bc",
+    "reference_sha256": "626d755b2f6ede6845d6be261abdbd420b07392cc724270038d75b7eb5ec482e",
+    "detector_sha256": "ba584f488fcdc57e0c123e5e234da17afb7ae09dfb23df4ff7417f37775c86c0",
+    "calibration_run": "20261222T044753467Z-fa3bbde1",
     "rerank_version": 2
   },
   "files": {
@@ -23,9 +23,9 @@
     "shared/detector-codec.ts": "dc81fc16d94e7d4e34918142338bc810e07f42e0ddea32d5e229dced254addbb",
     "shared/shared-detector.ts": "87660d4e33da017e0dbdf51274ef86128885ab672819542b684cc720d6a0ed98",
     "shared/positional.ts": "e2c72c352ac3c1120ff23891ec40fff9a652973345badb29a9ce389de9cfc28a",
-    "shared/types.ts": "9c9337ca0b4e1a4c20624a8c9f7f450476e7e17616b00430a0246fcdeb596eb2",
+    "shared/types.ts": "6223ac98e8009cb5357108bf378cce6a0df2075feb2853149bca4c151a454e14",
     "shared/rerank.ts": "bd3285af02a6697f8b963a2b97f77106b6f9f65e937fbd289b5cab433e52dbee",
     "shared/rerank-wasm.ts": "502c1fc127da068330b809bf1080483a8899ff691d0390a842b630b272bf9841",
-    "data/unified_bank.json": "088010abf352b534fbfe208c9fa70e45672cd389f5b41aa8bbd7a1c3a50368bf"
+    "data/unified_bank.json": "20bc18a3f1299ec75e4889fc44170329fed5e6184c9360efba1d43d39ecf4353"
   }
 }

@@ -447,7 +447,7 @@ class SiteTests(unittest.TestCase):
         self.assertGreater(len(trace["results"]), 2)
         self.assertTrue(trace["known"])
         self.assertEqual(trace["engine"], "lm-detector-v2")
-        self.assertEqual(trace["model_count"], 86)
+        self.assertEqual(trace["model_count"], 90)
         self.assertEqual(trace["baseline_model"], model)
         self.assertIsNone(report["ability"])
         for payload in self.calls:

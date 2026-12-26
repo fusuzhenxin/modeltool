@@ -15,9 +15,21 @@ const Trace = (() => {
 
   function manualHtml() {
     const draft = manual();
+    const referenceModels = models();
+    const selectedModel = referenceModels.some((model) => model.id === draft.claimed)
+      ? draft.claimed
+      : (referenceModels[0]?.id || "");
+    const modelChoices = referenceModels.map((model) => ({
+      value: model.id,
+      label: model.name,
+      icon: UI.modelMark(model)
+    }));
     return `<div class="panel-bd">
       <div class="manual-intro"><div class="manual-heading"><div><span class="entry-kicker">不需要接口或密钥</span><h2>复制题目，把回答贴回来</h2></div><button class="btn btn-ghost btn-sm" type="button" data-action="reset-manual">${UI.icon("refresh")} 换一组题目</button></div><p>每道题都新开一个对话，使用同一个模型，关闭工具、联网和代码执行。题目会混合使用不同语言，请保持原文，不要翻译。只粘贴模型的数字回答。</p></div>
-      <label class="field manual-claimed"><span>你正在使用的模型 ID（可选）</span><input id="manual-claimed" maxlength="120" autocomplete="off" placeholder="例如 gpt-6.1-sol，不确定可以留空" value="${UI.esc(draft.claimed)}"></label>
+      <div class="manual-model-fields">
+        <label class="field"><span>选择参考模型（可选）</span>${UI.select("manual-model", selectedModel, modelChoices, modelLabel)}</label>
+        <label class="field manual-claimed"><span>手动输入模型 ID（可选）</span><input id="manual-claimed" maxlength="120" autocomplete="off" placeholder="例如 gpt-6.1-sol，不确定可以留空" value="${UI.esc(draft.claimed)}"></label>
+      </div>
       <div class="manual-steps">${draft.challenges.map((challenge, index) => `<section class="manual-step">
         <div class="manual-step-head"><h3><span>${index + 1}</span> 第 ${index + 1} 道数字题</h3><button class="btn btn-ghost btn-sm" type="button" data-action="copy-manual-prompt" data-index="${index}">${UI.icon("doc")} 复制题目</button></div>
         <details><summary>查看完整题目 · 要求 ${challenge.expected_count} 个数字</summary><p class="prompt-text">${UI.esc(challenge.prompt)}</p></details>
@@ -146,7 +158,7 @@ const Trace = (() => {
 
   function loadBank() {
     if (!bankPromise) {
-      bankPromise = fetch("data/lm-fingerprint-bank.json?v=20261219-rerank2").then((response) => {
+      bankPromise = fetch("data/lm-fingerprint-bank.json?v=20261221-32eb2a4").then((response) => {
         if (!response.ok) throw new Error("指纹库没有加载成功");
         return response.json();
       }).then((bank) => {
@@ -159,6 +171,35 @@ const Trace = (() => {
       });
     }
     return bankPromise;
+  }
+
+  // Site enrollment dates (Beijing time), independent of upstream retraining dates.
+  const releases = [
+    ["2026-12-21", "claude-opus-5.6", "claude-sonnet-5.6", "mistral-5-flash", "mistral-5-nano"],
+    ["2026-12-19", "gemini-helium"],
+    ["2026-12-17", "deepseek-v4.1-flash-1214"],
+    ["2026-12-12", "gpt-6.3-astra", "muse-ember-1.1"],
+    ["2026-12-07", "step-5", "ergo-1.0", "minimax-m4", "qwen4-35b-a3b"]
+  ];
+  const releasePresets = {
+    "claude-opus-5.6": { name: "Claude Opus 5.6" },
+    "claude-sonnet-5.6": { name: "Claude Sonnet 5.6" },
+    "mistral-5-flash": { name: "Mistral 5 Flash", color: "#e66916" },
+    "mistral-5-nano": { name: "Mistral 5 Nano", color: "#e66916" },
+    "deepseek-v4.1-flash-1214": { name: "DeepSeek V4.1 Flash 1214" },
+    "gemini-helium": { name: "Gemini Helium", short: "Ge", color: "#1d4ed8" }
+  };
+  const addedAt = new Map(releases.flatMap(([date, ...ids]) =>
+    ids.map(id => [id, Date.parse(date + "T00:00:00+08:00")])));
+  function recent(id, days) {
+    const age = Date.now() - addedAt.get(id);
+    return age >= 0 && age < days * 86400000;
+  }
+  function recentGroups(options) {
+    const available = new Map(options.map(model => [model.id, model]));
+    return releases.map(([date, ...ids]) => ({ date,
+      items: ids.filter(id => recent(id, 30) && available.has(id)).map(id => available.get(id))
+    })).filter(group => group.items.length);
   }
 
   function models() {
@@ -175,9 +216,7 @@ const Trace = (() => {
     return entries.sort((a, b) => families.get(a.family) - families.get(b.family)
       || familyPriority(a) - familyPriority(b)
       || version(b).localeCompare(version(a), undefined, { numeric: true }) || modelOrder(a, b)).map((entry) => {
-      const preset = entry.id === "gemini-helium"
-        ? { name: "Gemini Helium", short: "Ge", color: "#1d4ed8" }
-        : DATA.models.find((model) => model.id === entry.id);
+      const preset = releasePresets[entry.id] || DATA.models.find((model) => model.id === entry.id);
       return { ...preset, ...entry, name: preset?.name || entry.name,
         short: preset?.short || entry.id[0].toUpperCase(), color: preset?.color || "#64748b" };
     });
@@ -185,7 +224,7 @@ const Trace = (() => {
 
   function modelLabel(label, id) {
     const name = UI.esc(label);
-    return id === "gemini-helium" || id === "gpt-6.3-astra"
+    return recent(id, 14)
       ? name + ' <span class="trace-new-badge" title="新收录的指纹模型">NEW</span>'
       : name;
   }
@@ -347,6 +386,8 @@ const Trace = (() => {
           apiKey: cfg.apiKey,
           model: claimed,
           user: challenge.prompt,
+          testKind: "fingerprint",
+          remaining: target - outputs.length,
           bare: true,
           long: true,
           requireComplete: true
@@ -358,6 +399,7 @@ const Trace = (() => {
         if (accepted) outputs.push({ text, expected_count: challenge.expected_count });
         else errors.push("第 " + (index + 1) + " 次只有 " + numbers.length + " 个有效数字，需要至少 " + minimum + " 个");
       } catch (error) {
+        if (error?.code === "site_queue") throw error;
         const message = error && error.message ? error.message : "请求失败";
         errors.push("第 " + (index + 1) + " 次：" + message);
         attempts.push({ index: attempts.length, parsed_numbers: 0, minimum_numbers: minimumCount(challenge.expected_count), accepted: false });
@@ -372,5 +414,5 @@ const Trace = (() => {
     return payload;
   }
 
-  return { generateChallenges, parseNumbers, analyze, loadBank, baselineId, isTokenReference, models, modelLabel, referenceInfo, resultHtml, remembered, clearResult, run, minimumCount, manual, manualHtml, bindManual, resetManual, analyzeManual, historyRecords, historyResult, historyLimit };
+  return { generateChallenges, parseNumbers, analyze, loadBank, baselineId, isTokenReference, models, modelLabel, recentGroups, referenceInfo, resultHtml, remembered, clearResult, run, minimumCount, manual, manualHtml, bindManual, resetManual, analyzeManual, historyRecords, historyResult, historyLimit };
 })();
