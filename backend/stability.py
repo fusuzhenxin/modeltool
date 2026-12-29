@@ -3,7 +3,10 @@ import hashlib
 import json
 import math
 import re
+import threading
+import time
 from collections import Counter
+from concurrent.futures import Future
 from datetime import datetime, timedelta
 from statistics import median
 
@@ -267,12 +270,74 @@ def published_quality(db, sites, model, start, end):
     return result
 
 
-def snapshot(db, model="", test="", at=None):
-    at = now() if at is None else at
+class ObservationCache:
+    """One seven-day scan per window, with bounded parallel report lookups."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.slots = threading.BoundedSemaphore(2)
+        self.window = None
+
+    def clear(self):
+        with self.lock:
+            self.window = None
+
+    def get(self, db, model="", test=""):
+        key = (model, test)
+        with self.lock:
+            at = now()
+            day = datetime.fromtimestamp(at, TZ).date()
+            refresh = self.window is None or day != self.day or time.monotonic() >= self.expires
+            if refresh:
+                self.window = Future()
+                self.day = day
+                self.expires = time.monotonic() + 30
+                self.entries = {}
+                self.pending = {}
+            window = self.window
+            if key in self.entries:
+                return self.entries[key]
+            pending = self.pending.get(key)
+            if pending is None:
+                self.pending[key] = work = Future()
+        if pending is not None:
+            return pending.result()
+
+        # Never hold the metadata lock or a compute slot while waiting for a peer.
+        try:
+            if refresh:
+                with self.slots:
+                    window.set_result(_observation_window(db, at))
+            shared = window.result()
+            with self.slots:
+                result = snapshot(db, model, test, window=shared)
+        except BaseException as exc:
+            with self.lock:
+                if window is self.window:
+                    self.pending.pop(key, None)
+                    if not window.done():
+                        self.window = None
+            if refresh and not window.done():
+                window.set_exception(exc)
+            work.set_exception(exc)
+            raise
+        with self.lock:
+            # Admin changes or expiry may have retired this window mid-query.
+            if window is self.window:
+                self.pending.pop(key)
+                if len(self.entries) >= 8:
+                    del self.entries[next(iter(self.entries))]
+                self.entries[key] = result
+        work.set_result(result)
+        return result
+
+
+def _observation_window(db, at):
     end = datetime.fromtimestamp(at, TZ)
     start = end.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=6)
     dates = [(start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
-    sites = {s["id"]: s for s in db.list("stations") if s.get("visible")}
+    fields = ("id", "name", "domain", "logo", "website_url", "models")
+    sites = {s["id"]: {k: s[k] for k in fields if k in s}
+             for s in db.list("stations") if s.get("visible")}
     groups, tests, options, counts = {}, {}, set(), Counter()
     with db.connect() as con:
         rows = con.execute("""SELECT j.id,report_id,station_id,model,config,status,started,ended,j.created,error,cancel,
@@ -317,6 +382,15 @@ def snapshot(db, model="", test="", at=None):
             counts[(job["model"], key)] += 1
     options = sorted(options, key=lambda x: (-counts[x], x))
     models = sorted({m for m, _ in options} | {m for s in sites.values() for m in s.get("models", [])})
+    for stats in groups.values():
+        stats["timing"] = timing_summary(stats)
+    return at, start, dates, sites, groups, tests, options, models
+
+
+def snapshot(db, model="", test="", at=None, *, window=None):
+    if window is None:
+        window = _observation_window(db, now() if at is None else at)
+    at, start, dates, sites, groups, tests, options, models = window
     selected_model = model if model in models else options[0][0] if options else next(iter(models), "")
     available = [key for m, key in options if m == selected_model]
     selected_test = test if test in available else next(iter(available), "")
@@ -326,7 +400,12 @@ def snapshot(db, model="", test="", at=None):
         stats = groups.get((selected_model, selected_test, sid))
         if not stats and sid not in quality and selected_model not in site.get("models", []):
             continue
-        stats = stats or station_stats(site, dates)
+        if stats:
+            # Report links and ranks belong only to this view. Keep the shared history intact.
+            stats = dict(stats, history=[dict(event) for event in stats["history"]])
+        else:
+            stats = station_stats(site, dates)
+            stats["timing"] = timing_summary(stats)
         stats["quality"] = quality.get(sid, {"protocol": quality_bucket(), "ability": quality_bucket(), "identity": quality_bucket(), "records": []})
         records = stats["quality"]["records"]
         for event in stats["history"]:
@@ -336,7 +415,6 @@ def snapshot(db, model="", test="", at=None):
                 event["report"] = {k: v for k, v in report.items() if not k.startswith("_")}
         for record in records:
             record.pop("_job", None)
-        stats["timing"] = timing_summary(stats)
         stats["covered_days"] = sum(d["samples"] > 0 for d in stats["days"].values())
         reasons = []
         if stats["samples"] < MIN_SAMPLES:

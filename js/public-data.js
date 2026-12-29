@@ -40,6 +40,25 @@ const PublicData = {
         if (!summary && !contentOnly && id) query.set("report_id", id);
         let url = "/api/public/bootstrap" + (query.size ? "?" + query : "");
         if (feed === "home") url = "/api/public/home-overview";
+        if (feed === "examples") url = "/api/public/example-reports";
+        if (feed === "artworks" || feed === "stations") {
+          const gallery = feed === "artworks";
+          if (gallery) {
+            const initial = document.getElementById("artwork-data");
+            if (initial) {
+              try {
+                PublicData.useArtworks(JSON.parse(initial.textContent));
+                return;
+              } catch (_) { /* Fall back to the paged endpoint. */ }
+            }
+          }
+          const params = new URLSearchParams(location.search);
+          const filters = new URLSearchParams();
+          for (const key of ["date", gallery ? "mode" : "category", "q"]) if (params.get(key)) filters.set(key, params.get(key));
+          const page = Number(params.get("page"));
+          if (Number.isSafeInteger(page) && page > 1) filters.set("page", page);
+          url = (gallery ? "/api/public/artworks" : "/api/public/station-directory") + (filters.size ? "?" + filters : "");
+        }
         if (feed === "daily") {
           const params = new URLSearchParams(location.search);
           const daily = new URLSearchParams();
@@ -52,6 +71,17 @@ const PublicData = {
         if (res.status === 404 && !backend) { PublicData.live = false; return; }
         if (!res.ok) throw new Error("Public data unavailable");
         const data = await res.json();
+        if (feed === "artworks") return PublicData.useArtworks(data);
+        if (feed === "examples") {
+          if (!Array.isArray(data.reports)) throw new Error("Invalid examples");
+          PublicData.reports = data.reports;
+          return;
+        }
+        if (feed === "stations") {
+          if (!Array.isArray(data.groups) || !Array.isArray(data.stations) || !data.page_size) throw new Error("Invalid station directory");
+          Object.assign(PublicData, { directory: data, stations: data.stations });
+          return;
+        }
         if (feed === "home") {
           if (!Array.isArray(data.latest) || !data.counts) throw new Error("Invalid homepage summary");
           PublicData.homeOverview = data;
@@ -73,6 +103,11 @@ const PublicData = {
       } finally { clearTimeout(timer); PublicData.loading = false; }
     })();
     return PublicData.pending;
+  },
+  useArtworks(data) {
+    if (!Array.isArray(data.reports) || !Array.isArray(data.stations) || !data.page || !data.pages ||
+        !Number.isInteger(data.total) || data.page_size !== 8) throw new Error("Invalid artwork page");
+    Object.assign(PublicData, { artworkPage: data, reports: data.reports, stations: data.stations });
   },
   notices(home) {
     const error = PublicData.failed ? '<div class="announcement-error" role="status"><div class="container"><strong>公开数据暂时无法加载</strong> · 请稍后刷新，当前不显示检测统计。</div></div>' : "";

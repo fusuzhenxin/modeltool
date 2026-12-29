@@ -3,6 +3,8 @@ from .report_quality import TRACE_SQL
 
 SUMMARY_PATHS = ("$.result.raw", "$.result.artwork.html", "$.result.sections", "$.result.checks",
                  "$.result.conditions", "$.result.retest", "$.result.findings")
+REPORT_KIND = """coalesce(nullif(json_extract(data,'$.result.kind'),''),
+    CASE WHEN json_extract(data,'$.result.artwork.mode') != '' THEN 'pelican' ELSE 'legacy' END)"""
 
 
 def install(con):
@@ -16,7 +18,12 @@ def install(con):
         CREATE INDEX IF NOT EXISTS report_summaries_model ON report_summaries(model, observed);
         CREATE INDEX IF NOT EXISTS report_summaries_status ON report_summaries(json_extract(data,'$.status'));
     """)
-    from .public_report_feed import PUBLISHED, REPORT_DAY, REPORT_TIME, STATION_ID
+    con.execute(f"CREATE INDEX IF NOT EXISTS report_summaries_kind ON report_summaries({REPORT_KIND})")
+    from .public_report_feed import PUBLISHED, PUBLIC_ARTWORK, REPORT_DAY, REPORT_TIME, STATION_ID
+    con.execute(f"""CREATE INDEX IF NOT EXISTS report_summaries_public_art
+        ON report_summaries({REPORT_TIME} DESC, updated DESC, id DESC, {STATION_ID}, model,
+                            json_extract(data,'$.demo'), json_extract(data,'$.result.artwork.mode'))
+        WHERE {PUBLIC_ARTWORK}""")
     con.execute(f"""CREATE INDEX IF NOT EXISTS report_summaries_public_time
         ON report_summaries({REPORT_TIME} DESC, updated DESC, id DESC) WHERE {PUBLISHED}""")
     con.execute(f"""CREATE INDEX IF NOT EXISTS report_summaries_public_days

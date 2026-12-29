@@ -1,6 +1,11 @@
-/* 记录只放在本机 localStorage。 */
+/* Task records stay on this device. The old combined key is read for compatibility. */
 const Store = (() => {
   const KEY = "model-eval-site-v1";
+  const TASK = "model-eval-task:";
+  const BASIC = "model-eval-basic-report";
+  const memoryOnly = new Set();
+  const legacyIds = new Set();
+  let warning = "";
   const USER = "model-eval-user-v1";
   const LEGACY_APIKEY = "model-eval-endpoint-v1";
   const APIKEY = "model-eval-profiles-v3";
@@ -36,8 +41,78 @@ const Store = (() => {
     return next;
   }
 
-  function save() {
-    localStorage.setItem(KEY, JSON.stringify(state));
+  function warn(message) {
+    if (warning === message) return;
+    warning = message;
+    if (typeof UI !== "undefined") UI.toast?.(message);
+  }
+
+  function ended(item) {
+    return item?.status === "done" || item?.status === "stopped";
+  }
+
+  // A previous checkpoint must not restart a finished test in another tab.
+  function discardCheckpoint(name, key) {
+    try {
+      const storage = globalThis[name];
+      const item = JSON.parse(storage.getItem(key));
+      if (item && !ended(item)) storage.removeItem(key);
+    } catch (_) { /* Storage access may be disabled. */ }
+  }
+
+  function writeRecord(key, value) {
+    const raw = JSON.stringify(value);
+    try {
+      localStorage.setItem(key, raw);
+      memoryOnly.delete(key);
+      try { sessionStorage.removeItem(key); } catch (_) {}
+    } catch (_) {
+      try {
+        sessionStorage.setItem(key, raw);
+        memoryOnly.delete(key);
+        warn("本机存储不可用，记录暂存在此标签页，关闭前请保存结果。");
+      } catch (_) {
+        memoryOnly.add(key);
+        if (key.startsWith(TASK) && ended(value)) {
+          discardCheckpoint("sessionStorage", key);
+        }
+        warn("浏览器无法保存记录，请在刷新或离开前保存结果。");
+      }
+      if (key.startsWith(TASK) && ended(value)) {
+        discardCheckpoint("localStorage", key);
+        removeLegacy(value.id);
+      }
+    }
+  }
+
+  function save(id) {
+    const current = task(id);
+    if (current) writeRecord(TASK + id, current);
+  }
+
+  function readRecords(storage, records, temporary) {
+    for (let i = storage.length - 1; i >= 0; i--) {
+      const key = storage.key(i);
+      if (key !== BASIC && !key?.startsWith(TASK)) continue;
+      try {
+        const value = JSON.parse(storage.getItem(key));
+        if (key === BASIC) state.basicReport = value;
+        else if (value?.id && key === TASK + value.id) {
+          if (temporary && ended(records.get(value.id)) && !ended(value)) {
+            storage.removeItem(key);
+            continue;
+          }
+          records.set(value.id, value);
+        }
+        if (temporary) warn("有记录仅保存在此标签页，关闭前请保存结果。");
+      } catch (_) { /* Skip a malformed entry without losing unrelated tasks. */ }
+    }
+  }
+
+  function removeRecord(key) {
+    memoryOnly.delete(key);
+    try { localStorage.removeItem(key); } catch (_) { warn("无法删除本机记录，请检查浏览器存储权限。"); }
+    try { sessionStorage.removeItem(key); } catch (_) {}
   }
 
   const emptyEndpoint = { baseUrl: "", apiKey: "", modelOverride: "" };
@@ -65,12 +140,36 @@ const Store = (() => {
         state = blank();
       }
       if (!state || !Array.isArray(state.tasks)) state = blank();
-      if (!Array.isArray(state.recent)) state.recent = [];
-      if (!state.snapshot || !state.snapshot.parts) state.snapshot = blank().snapshot;
+      const records = new Map();
+      for (const item of state.tasks) {
+        if (!item?.id) continue;
+        legacyIds.add(item.id);
+        records.set(item.id, item);
+      }
+      try { readRecords(localStorage, records, false); } catch (_) {}
+      try { readRecords(sessionStorage, records, true); } catch (_) {}
+      state.tasks = [...records.values()].sort((a, b) =>
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || (b.createdMs || 0) - (a.createdMs || 0));
       recalc();
+      globalThis.addEventListener?.("storage", syncCompletedTask);
     }
     await loadEndpoint();
     return state;
+  }
+
+  function syncCompletedTask(event) {
+    if (!event.key?.startsWith(TASK) || event.storageArea !== localStorage) return;
+    const id = event.key.slice(TASK.length);
+    const current = task(id);
+    if (!current || ended(current) || memoryOnly.has(event.key)) return;
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(event.key)); } catch (_) { return; }
+    if (saved && (saved.id !== id || !ended(saved))) return;
+    discardCheckpoint("sessionStorage", event.key);
+    if (saved) Object.assign(current, saved);
+    else state.tasks = state.tasks.filter(row => row.id !== id);
+    recalc();
+    if (typeof App !== "undefined" && ["tasks", "records"].includes(App.page)) App.paint(App.page);
   }
 
   function user() {
@@ -185,7 +284,11 @@ const Store = (() => {
   }
 
   function apiCurrent() {
-    return storedApi() === storedEndpoints;
+    try { return storedApi() === storedEndpoints; }
+    catch (_) {
+      // A browser that blocks storage must not be mistaken for a user changing profiles.
+      return storedEndpoints === null;
+    }
   }
 
   function commitProfiles(next, id, cfg) {
@@ -341,7 +444,7 @@ const Store = (() => {
   }
 
   function addTask(partial) {
-    const id = "t" + Date.now().toString(36) + Math.floor(Engine.hash(String(partial.suiteStep || 0) + ":" + (partial.name || "")) * 1000);
+    const id = "t" + crypto.randomUUID().replaceAll("-", "");
     const task = Object.assign({
       id,
       items: [],
@@ -350,7 +453,8 @@ const Store = (() => {
       score: null,
       stability: null,
       stabilityLocked: false,
-      createdAt: Engine.now()
+      createdAt: Engine.now(),
+      createdMs: Date.now()
     }, partial);
     task.source = task.source || "live";
     if (task.pelicanMode) {
@@ -369,7 +473,7 @@ const Store = (() => {
     if (task.kind === "pelican") task.stability = Engine.roundStability(task.items);
     state.tasks.unshift(task);
     touchRecent(task.kind);
-    save();
+    save(task.id);
     return task;
   }
 
@@ -392,7 +496,7 @@ const Store = (() => {
     item.cursor = item.cursor || 0;
     if (item.kind === "pelican" && item.stability == null) item.stability = Engine.roundStability(item.items);
     touchRecent(item.kind);
-    save();
+    save(id);
     return item;
   }
 
@@ -410,6 +514,7 @@ const Store = (() => {
       item.score = Engine.scoreOf(item);
     }
     touchRecent(item.kind);
+    save(id);
     recalc();
     return item;
   }
@@ -419,11 +524,28 @@ const Store = (() => {
     if (!item || item.status !== "running") return;
     item.status = "stopped";
     touchRecent(item.kind);
-    save();
+    save(id);
+  }
+
+  function removeLegacy(id) {
+    if (legacyIds.has(id)) {
+      try {
+        const original = JSON.parse(localStorage.getItem(KEY));
+        if (original) {
+          original.tasks = original.tasks.filter(row => row?.id !== id);
+          original.recent = [];
+          localStorage.setItem(KEY, JSON.stringify(original));
+        }
+        legacyIds.delete(id);
+      } catch (_) { warn("无法删除旧记录，请检查浏览器存储权限。"); return false; }
+    }
+    return true;
   }
 
   function remove(id) {
     const item = task(id);
+    if (!removeLegacy(id)) return;
+    removeRecord(TASK + id);
     state.tasks = state.tasks.filter((row) => row.id !== id);
     if (item) touchRecent(item.kind);
     recalc();
@@ -437,7 +559,7 @@ const Store = (() => {
     const item = task(id);
     if (!item) return;
     item.cursor = cursor;
-    save();
+    save(id);
   }
 
   function latestDone(pred) {
@@ -485,13 +607,22 @@ const Store = (() => {
       }
     };
     syncRecent();
-    save();
     return state.snapshot;
   }
 
   function reset() {
+    for (const name of ["localStorage", "sessionStorage"]) {
+      try {
+        const storage = globalThis[name];
+        for (let i = storage.length - 1; i >= 0; i--) {
+          const key = storage.key(i);
+          if (key === KEY || key === BASIC || key?.startsWith(TASK)) storage.removeItem(key);
+        }
+      } catch (_) { warn("部分记录未能清除，请检查浏览器存储权限。"); }
+    }
+    memoryOnly.clear();
+    legacyIds.clear();
     state = blank();
-    save();
   }
 
   function basicReport() {
@@ -501,8 +632,10 @@ const Store = (() => {
   function saveBasicReport(report) {
     state.basicReport = report;
     syncRecent();
-    save();
+    writeRecord(BASIC, report);
   }
+
+  function volatileTasks() { return [...memoryOnly].some(key => key.startsWith(TASK)); }
 
   function candyStats() {
     const list = state.tasks.filter((item) => item.kind === "candy");
@@ -513,5 +646,5 @@ const Store = (() => {
     };
   }
 
-  return { init, save, user, setUser, logout, api, apiCurrent, apiProfiles, resolveApi, saveApi, selectApi, removeApi, tasks, task, addTask, startPending, finish, stop, remove, saveCursor, recalc, reset, candyStats, basicReport, saveBasicReport, latestDone, get: () => state };
+  return { init, save, volatileTasks, user, setUser, logout, api, apiCurrent, apiProfiles, resolveApi, saveApi, selectApi, removeApi, tasks, task, addTask, startPending, finish, stop, remove, saveCursor, recalc, reset, candyStats, basicReport, saveBasicReport, latestDone, get: () => state };
 })();

@@ -1,7 +1,7 @@
 "use strict";
 
 const Admin = (() => {
-  const state = { csrf: "", user: "", route: "dashboard", rows: [], reportTotal: 0, jobTotal: 0, jobData: null, jobSelected: new Map(), stations: [], tests: [], search: "", filter: "", modelFilter: "", testFilter: "", page: 1, ticket: 0, setupToken: "", selected: new Set(), bulkResult: null, bulkBusy: false, historyMode: false, historyData: null, historySelected: new Map(), stationFilter: "", exclusionFilter: "", startDate: "", endDate: "", historyBusy: false };
+  const state = { csrf: "", user: "", route: "dashboard", rows: [], reportTotal: 0, jobTotal: 0, jobData: null, reportData: null, stations: [], tests: [], search: "", filter: "", modelFilter: "", testFilter: "", page: 1, ticket: 0, setupToken: "", selected: new Set(), bulkResult: null, bulkBusy: false, historyMode: false, historyData: null, pageSelection: new Map(), stationFilter: "", exclusionFilter: "", startDate: "", endDate: "", listBusy: false };
   const pageSizes = [20, 30, 50, 100, 200];
   const pageSizeByRoute = { jobs: 20, proposals: 20, reports: 20 };
   const listPageSize = () => pageSizeByRoute[state.route] || 12;
@@ -58,18 +58,11 @@ const Admin = (() => {
     else if (page === "ad-analytics") path = "advertising/analytics?" + AdminAdAnalytics.query();
     else if (page === "test-usage") path += AdminTestUsage.query();
     else if (page === "share-stats") path += AdminShareStats.query();
-    else if (page === "reports") path += "?" + reportQuery();
-    else if (page === "jobs") path += "?" + jobQuery();
+    else if (["reports", "jobs"].includes(page)) path += "?" + listQuery();
     return api("admin/" + path);
   }
   const inHistory = () => state.route === "jobs" && state.historyMode;
-  function reportQuery() {
-    const query = new URLSearchParams({page: state.page, page_size: listPageSize()});
-    if (state.filter) query.set("status", state.filter);
-    if (state.search.trim()) query.set("q", state.search.trim());
-    return query.toString();
-  }
-  function jobQuery() {
+  function listQuery() {
     const query = new URLSearchParams({page: state.page, page_size: listPageSize()});
     for (const [key, value] of Object.entries({status:state.filter, model:state.modelFilter, kind:state.testFilter, q:state.search.trim()})) if (value) query.set(key, value);
     return query.toString();
@@ -79,10 +72,13 @@ const Admin = (() => {
     for (const [key, value] of Object.entries({station_id:state.stationFilter, model:state.modelFilter, kind:state.testFilter, status:state.filter, exclusion:state.exclusionFilter, q:state.search, start:state.startDate, end:state.endDate})) if (value) query.set(key, value);
     return query.toString();
   }
-  function selectedRows() {
-    if (inHistory()) return [...new Map([...state.historySelected, ...state.rows.map(row => [row.id,row])]).values()].filter(row => state.selected.has(row.id));
-    if (state.route === "jobs") return [...new Map([...state.jobSelected, ...state.rows.map(row => [row.id,row])]).values()].filter(row => state.selected.has(row.id));
-    return state.rows.filter(row => state.selected.has(row.id));
+  function selectedRows(ids = state.selected) {
+    const rows = new Map(state.pageSelection);
+    for (const row of state.rows) rows.set(row.id, row);
+    return [...ids].map(id => rows.get(id)).filter(Boolean);
+  }
+  function savePageSelection() {
+    state.pageSelection = new Map(selectedRows().map(row => [row.id, row]));
   }
   function historyFields() {
     if (!inHistory()) return "";
@@ -197,8 +193,9 @@ const Admin = (() => {
   const rowTest = (row) => row.kind || (row.artwork?.mode ? "pelican" : "legacy");
   function testFilters() {
     if (!hasTestFilters()) return "";
-    const models = [...new Set([state.modelFilter, ...(inHistory() ? state.historyData?.models || [] : state.route === "jobs" ? state.jobData?.models || [] : []), ...state.rows.flatMap((row) => row.models || [row.model])].filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const kinds = [...new Set([...state.tests.map((test) => test.id), ...(inHistory() ? state.historyData?.kinds || [] : state.route === "jobs" ? state.jobData?.kinds || [] : []), ...state.rows.map(rowTest), state.testFilter].filter(Boolean))];
+    const options = inHistory() ? state.historyData : state.route === "jobs" ? state.jobData : state.route === "reports" ? state.reportData : null;
+    const models = [...new Set([state.modelFilter, ...(options?.models || []), ...state.rows.flatMap((row) => row.models || [row.model])].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const kinds = [...new Set([...state.tests.map((test) => test.id), ...(options?.kinds || []), ...state.rows.map(rowTest), state.testFilter].filter(Boolean))];
     const label = (kind) => kind === "legacy" ? "历史测试（未标注项目）" : kindLabel(kind);
     return `<select id="model-filter" aria-label="筛选模型"><option value="">全部模型</option>${models.map((model) => `<option value="${esc(model)}" ${state.modelFilter === model ? "selected" : ""}>${esc(model)}</option>`).join("")}</select><select id="test-filter" aria-label="筛选测试项"><option value="">全部测试项</option>${kinds.map((kind) => `<option value="${esc(kind)}" ${state.testFilter === kind ? "selected" : ""}>${esc(label(kind))}</option>`).join("")}</select>`;
   }
@@ -208,7 +205,7 @@ const Admin = (() => {
     return state.rows.filter((r) => (!text || [r.name, r.title, r.content, r.domain, r.model, name(r.station_id), r.description, r.error, r.models?.join(" "), r.author].join(" ").toLowerCase().includes(text)) && (!state.filter || (state.filter === "enabled" ? r.enabled : state.filter === "disabled" ? !r.enabled : r.status === state.filter)) && (!hasTestFilters() || ((!state.modelFilter || (r.models || [r.model]).includes(state.modelFilter)) && (!state.testFilter || (r.kinds || [rowTest(r)]).includes(state.testFilter)))));
   }
   function listContent() {
-    if (inHistory() && state.historyBusy) return '<div class="empty-state" role="status">正在查询历史任务…</div>';
+    if (state.listBusy) return '<div class="empty-state" role="status">正在查询记录…</div>';
     const route = state.route;
     const rows = visibleRows();
     const pages = inHistory() ? state.historyData?.pages || 1 : state.route === "reports" ? Math.max(1, Math.ceil(state.reportTotal / listPageSize())) : state.route === "jobs" ? Math.max(1, Math.ceil(state.jobTotal / listPageSize())) : Math.max(1, Math.ceil(rows.length / listPageSize()));
@@ -224,7 +221,7 @@ const Admin = (() => {
     else if (route === "schedules") html = listTable(["计划名称", "中转站 / 模型", "执行方式", "下次运行", "状态", "操作"], shown.map((r) => `<tr><td><span class="main-text">${esc(r.name)}</span><span class="sub">${(r.kinds || [r.kind]).map(kind => esc(kindLabel(kind))).join(" · ")} · 版本 ${r.version || 1}</span></td><td>${esc(name(r.station_id))}<span class="sub">${(r.models || [r.model]).map(esc).join("、")} · ${(r.models || [r.model]).length} 个模型 / ${(r.models || [r.model]).length * (r.kinds || [r.kind]).length} 个测试组合</span></td><td>${esc(AdminSchedules.timingLabel(r))}<span class="sub">${esc(AdminSchedules.publicationLabel(r))}</span></td><td>${r.enabled ? date(r.next_run) : "—"}${r.last_error ? `<span class="sub" title="${esc(r.last_error)}">${esc(r.last_error)}</span>` : ""}</td><td>${chip(r.enabled ? "已启用" : r.completed_at ? "已触发" : "已暂停", r.enabled ? "green" : "")}</td><td class="actions"><button class="text-btn" data-action="schedule-run" data-id="${r.id}">立即执行</button>${resourceActions(r)}</td></tr>`));
     else if (route === "announcements") html = listTable(["公告内容", "展示范围", "生效时间", "状态", "操作"], shown.map((r) => `<tr><td><span class="main-text">${esc(r.title)}</span>${r.pinned ? ' <span class="chip blue">置顶</span>' : ""}<span class="sub">${esc(r.content)}</span></td><td><span class="chip ${r.display_mode === "popup" ? "green" : ""}">${r.display_mode === "popup" ? "弹窗公告" : "滚动横条"}</span><span class="sub">${r.placement === "all" ? "全站" : "仅首页"}</span></td><td>${r.starts_at ? date(r.starts_at) : "立即"}<span class="sub">${r.ends_at ? "截止 " + date(r.ends_at) : "长期有效"}</span></td><td>${timedStatus(r)}</td><td class="actions">${resourceActions(r)}</td></tr>`));
     else html = listTable(["广告素材", "位置 / 排序", "投放时间", "状态", "操作"], shown.map((r) => `<tr><td><span class="identity">${r.image ? `<img class="station-logo" src="${esc(r.image)}" alt="">` : `<span class="station-logo">${icon("ads")}</span>`}<span><span class="main-text">${esc(r.name)}</span><span class="sub">${esc(r.title)}</span><span class="sub ad-list-description">${esc(r.description || "未填写描述")}</span></span></span></td><td>${{ hero: "赞助商卡片", banner: "首屏横幅", footer: "页尾赞助商", masthead: "顶部通栏", left: "左下角推荐", right: "左下角推荐（原右侧）", inline: "内容推荐（已停用）", dock: "左下角推荐（原浮条）" }[r.placement]}<span class="sub">排序 ${r.order}</span></td><td>${r.starts_at ? date(r.starts_at) : "立即"}<span class="sub">${r.ends_at ? "截止 " + date(r.ends_at) : "长期有效"}</span></td><td>${timedStatus(r)}</td><td class="actions">${resourceActions(r)}</td></tr>`));
-    return AdminBulk.result(state.bulkResult, esc) + AdminBulk.toolbar(route, state.selected, rows.length, inHistory()) + html + `<div class="table-footer"><span>共 ${inHistory() ? state.historyData?.total || 0 : route === "reports" ? state.reportTotal : route === "jobs" ? state.jobTotal : rows.length} 条记录${inHistory() ? " · 全部历史，按独立测试统计" : route === "jobs" ? " · 按需加载当前页" : route === "reports" ? " · 按需加载当前页" : ""}</span><div class="pager">${pageSizeSelect()}<button data-action="prev" ${state.page === 1 ? "disabled" : ""}>←</button><span>${state.page} / ${pages}</span><button data-action="next" ${state.page === pages ? "disabled" : ""}>→</button></div></div>`;
+    return AdminBulk.result(state.bulkResult, esc) + AdminBulk.toolbar(route, state.selected, rows.length, ["jobs", "reports"].includes(route)) + html + `<div class="table-footer"><span>共 ${inHistory() ? state.historyData?.total || 0 : route === "reports" ? state.reportTotal : route === "jobs" ? state.jobTotal : rows.length} 条记录${inHistory() ? " · 全部历史，按独立测试统计" : route === "jobs" ? " · 按需加载当前页" : route === "reports" ? " · 按需加载当前页" : ""}</span><div class="pager">${pageSizeSelect()}<button data-action="prev" ${state.page === 1 ? "disabled" : ""}>←</button><span>${state.page} / ${pages}</span><button data-action="next" ${state.page === pages ? "disabled" : ""}>→</button></div></div>`;
   }
   function renderList() {
     document.getElementById("list-content").innerHTML = listContent();
@@ -254,7 +251,8 @@ const Admin = (() => {
       openDialog("批量手动检测", runFields({ station_ids: [...state.selected] }, false, true), "batch-run-form", "加入检测队列");
       return;
     }
-    const rows = (inHistory() ? [...new Map([...state.historySelected, ...state.rows.map(row => [row.id,row])]).values()] : state.rows).filter((row) => ids.has(row.id));
+    const rows = selectedRows(ids);
+    if (rows.length !== ids.size) return toast("所选记录已变化，请重新选择。", true);
     let body = `<div class="bulk-preview"><strong>将对所选 ${rows.length} 条记录执行「${option[1]}」</strong><p>${esc(AdminBulk.explanation(state.route, operation))}</p><small>不满足条件或状态已变化的记录会跳过，并在完成后列出原因。</small><ul>${rows.map((row) => `<li>${esc(row.name || row.title || name(row.station_id))}${row.model ? ` · ${esc(row.model)}` : ""}${row.status ? ` · ${esc(proposalStatuses[row.status] || statuses[row.status]?.[0] || row.status)}` : ""}</li>`).join("")}</ul></div>${rows.map((row) => `<input type="hidden" name="ids" value="${esc(row.id)}">`).join("")}${state.route === "reports" ? area("note", "统一审核备注（选填）", "", "留空保留每份报告原有的审核备注。", 'maxlength="1500"') : ""}`;
     if (state.route === "jobs" && operation === "exclude") body += AdminBulk.exclusionFields();
     if (state.route === "schedules" && operation === "edit") body += AdminBulk.scheduleFields(rows, state.stations, esc);
@@ -418,6 +416,7 @@ const Admin = (() => {
         : page === "stations" ? stationsReady : pageData(page);
       const [data, stations, tests] = await Promise.all([dataReady, stationsReady, needsTests ? lookup("test-options") : null, modules]);
       if (ticket !== state.ticket || !state.user) return;
+      state.listBusy = false;
       if (stations) state.stations = stations;
       if (tests) state.tests = tests;
       if (page === "share-stats") {
@@ -441,23 +440,24 @@ const Admin = (() => {
       else if (state.route === "ad-analytics") { shell(AdminAdAnalytics.render(data)); AdminAdAnalytics.mount(app, api); }
       else if (state.route === "ads") { state.rows = data.records; shell(heading() + AdminAdOps.render(data)); AdminAdOps.mount(app, { api, openDialog, input, area, select, localValue, toast, refresh: loadPage }); }
       else if (inHistory()) {
-        state.historySelected = new Map(selectedRows().map(row => [row.id,row]));
-        state.rows = data.items; state.historyData = data; state.page = data.page; state.historyBusy = false;
+        savePageSelection();
+        state.rows = data.items; state.historyData = data; state.page = data.page; state.listBusy = false;
         if (quiet) renderList(); else shell(listPage());
       }
       else if (page === "reports") {
-        state.rows = data.items; state.reportTotal = data.total; state.page = data.page;
-        AdminBulk.prune(state.selected, data.items); shell(listPage());
+        savePageSelection();
+        state.rows = data.items; state.reportTotal = data.total; state.reportData = data; state.page = data.page;
+        shell(listPage());
       }
       else if (page === "jobs") {
+        savePageSelection();
         state.rows = data.items; state.jobTotal = data.total; state.jobData = data; state.page = data.page;
-        state.jobSelected = new Map([...state.jobSelected, ...data.items.map(row => [row.id, row])]);
         if (quiet) renderList(); else shell(listPage());
       }
       else { state.rows = data; AdminBulk.prune(state.selected, data); shell(listPage()); }
     } catch (e) {
       if (ticket !== state.ticket || !state.user) return;
-      state.historyBusy = false;
+      state.listBusy = false;
       if (quiet) { if (inHistory()) renderList(); toast(e.message, true); }
       else shell(heading() + `<div class="card content-error">${esc(e.message)}<br><br>${button("refresh", "重新加载")}</div>`);
     } finally {
@@ -469,8 +469,8 @@ const Admin = (() => {
     const next = location.hash.slice(1);
     state.route = titles[next] ? next : "dashboard";
     clearTimeout(historyTimer);
-    state.search = ""; state.filter = ""; state.modelFilter = ""; state.testFilter = ""; state.page = 1; state.reportTotal = 0; state.jobTotal = 0; state.jobData = null; state.jobSelected.clear(); state.selected.clear(); state.bulkResult = null;
-    state.historyMode = false; state.historyData = null; state.historySelected.clear(); state.stationFilter = ""; state.exclusionFilter = ""; state.startDate = ""; state.endDate = "";
+    state.search = ""; state.filter = ""; state.modelFilter = ""; state.testFilter = ""; state.page = 1; state.reportTotal = 0; state.jobTotal = 0; state.jobData = null; state.reportData = null; state.selected.clear(); state.bulkResult = null;
+    state.historyMode = false; state.historyData = null; state.pageSelection.clear(); state.stationFilter = ""; state.exclusionFilter = ""; state.startDate = ""; state.endDate = "";
     editor.close();
     shell(`<div class="card card-body" role="status">正在加载${esc(titles[state.route])}…</div>`);
     loadPage();
@@ -591,13 +591,13 @@ const Admin = (() => {
         state.historyMode = true;
         state.filter = wasActive ? "" : "failed";
         state.page = 1;
-        state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
+        state.selected.clear(); state.pageSelection.clear(); state.bulkResult = null;
         await loadPage();
       }
       else if (action === "job-history" || action === "job-recent") {
         clearTimeout(historyTimer);
         state.historyMode = action === "job-history";
-        state.page = 1; state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
+        state.page = 1; state.selected.clear(); state.pageSelection.clear(); state.bulkResult = null;
         state.search = ""; state.filter = ""; state.modelFilter = ""; state.testFilter = "";
         state.stationFilter = ""; state.exclusionFilter = ""; state.startDate = ""; state.endDate = "";
         await loadPage();
@@ -622,9 +622,9 @@ const Admin = (() => {
       }
       else if (action === "bulk-open") openBulk(el.dataset.operation);
       else if (action === "schedule-run") openBulk("run", new Set([id]));
-      else if (action === "bulk-clear") { state.selected.clear(); syncBulkSelection(); }
+      else if (action === "bulk-clear") { state.selected.clear(); state.pageSelection.clear(); syncBulkSelection(); }
       else if (action === "bulk-filter") {
-        if (!inHistory()) state.selected.clear();
+        if (!["reports", "jobs"].includes(state.route)) state.selected.clear();
         AdminBulk.choose(state.selected, visibleRows().slice(0, AdminBulk.limit(state.route)).map((row) => row.id), true, state.route);
         syncBulkSelection();
       }
@@ -693,12 +693,13 @@ const Admin = (() => {
   document.addEventListener("click", action);
   document.addEventListener("input", (event) => {
     if (event.target.id === "search") {
-      state.search = event.target.value; state.page = 1; state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
+      state.search = event.target.value; state.page = 1; state.selected.clear(); state.pageSelection.clear(); state.bulkResult = null;
       if (inHistory()) {
-        ++state.ticket; state.historyBusy = true; state.rows = [];
+        ++state.ticket; state.listBusy = true; state.rows = [];
         clearTimeout(historyTimer); historyTimer = setTimeout(() => loadPage(true), 300);
         renderList();
       } else if (["reports", "jobs"].includes(state.route)) {
+        ++state.ticket; state.listBusy = true; state.rows = []; renderList();
         clearTimeout(historyTimer); historyTimer = setTimeout(() => loadPage(), 300);
       } else renderList();
     }
@@ -738,8 +739,11 @@ const Admin = (() => {
       if (inHistory() && state.startDate && state.endDate && state.startDate > state.endDate) {
         state[filterKey] = previous; el.value = previous; toast("开始日期不能晚于结束日期", true); return;
       }
-      state.page = 1; state.selected.clear(); state.historySelected.clear(); state.bulkResult = null;
-      if (inHistory() || ["reports", "jobs"].includes(state.route)) { clearTimeout(historyTimer); await loadPage(); } else renderList();
+      state.page = 1; state.selected.clear(); state.pageSelection.clear(); state.bulkResult = null;
+      if (["reports", "jobs"].includes(state.route)) {
+        clearTimeout(historyTimer); state.listBusy = true; state.rows = []; renderList();
+        await loadPage();
+      } else renderList();
     }
     if (el.name === "station_id") {
       const select = editor.querySelector('[name="model"]');

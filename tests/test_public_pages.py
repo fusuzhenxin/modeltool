@@ -2,6 +2,7 @@ import json
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
@@ -40,6 +41,30 @@ class PublicPagesTests(unittest.TestCase):
             "result": {"kind": "site_candy", "model": "test-model", "time": day() + " 10:30",
                        "score": 90, "ability": {"score": 90}, "level": "ok", "raw": "原始回答秘密",
                        "sections": [{"kind": "candy", "response": "题目回答秘密"}]}})
+
+    def test_artworks_only_page_visible_matching_records_and_reuse_preview(self):
+        for index in range(15):
+            self.db.save("reports", f"art-{index}", {
+                "station_id": "hidden" if index == 10 else "visible",
+                "status": "draft" if index == 11 else "published",
+                "excluded_reason": "billing" if index == 12 else "",
+                "result": {"model": "Mixed%Case", "time": day() + f" 09:{index:02}",
+                           "artwork": {"available": index != 13, "mode": "svg" if index != 14 else "three",
+                                       "html": "secret-html", "checks": ["secret-checks"]}}})
+        query = "&mode=svg&q=mixed%25&date=" + day()
+        with patch.object(self.db, "report_rows", side_effect=AssertionError("unbounded query")):
+            first = self.client.get("/api/public/artworks?" + query).json()
+            second = self.client.get("/api/public/artworks?page=2" + query).json()
+            html = self.client.get("/relays.html?view=artworks&page=2" + query).text
+        self.assertEqual(first["total"], 10)
+        self.assertEqual(len(first["reports"]), 8)
+        self.assertEqual([r["id"] for r in second["reports"]], ["art-1", "art-0"])
+        self.assertEqual(json.loads(re.search(r'id="artwork-data">(.*?)</script>', html).group(1)), second)
+        self.assertIn("上一页", html)
+        self.assertNotIn("secret-", html)
+        self.assertNotIn("hidden.example", html)
+        self.assertEqual(self.client.get("/api/public/artworks?q=公开站点&page=999").json()["page"], 2)
+        self.assertEqual(self.client.get("/api/public/artworks?q=missing").json()["total"], 0)
 
     def test_html_without_javascript_has_public_content_and_indexing(self):
         for path in ("/relays.html", "/stations.html"):
@@ -164,6 +189,45 @@ class PublicPagesTests(unittest.TestCase):
         robots = self.client.get("/robots.txt").text
         self.assertIn("Allow: /", robots)
         self.assertNotIn("Disallow: /relays.html", robots)
+
+    def test_directory_and_examples_read_bounded_public_feeds(self):
+        for i in range(7):
+            self.site(f"s{i}", f"Site {i}", f"{i}.example", True)
+        for i in range(5):
+            self.report(f"sample{i}", "s0", "published")
+        self.db.save("reports", "previous", {"station_id": "s0", "status": "published",
+                     "result": {"time": "2020-01-01 11:22", "model": "old-model"}})
+        with patch.object(self.db, "report_rows", side_effect=AssertionError("full report scan")):
+            self.assertEqual(self.client.get("/stations.html").status_code, 200)
+            path = "/api/public/station-directory"
+            first = self.client.get(path).json()
+            second = self.client.get(path + "?page=2").json()
+            self.assertEqual((first["registered"], first["active"], first["report_count"]), (8, 2, 6))
+            self.assertEqual((len(first["groups"]), len(second["groups"])), (6, 2))
+            self.assertEqual(len({s["id"] for s in first["stations"] + second["stations"]}), 8)
+            site = self.client.get(path + "?q=SITE%200").json()
+            group, = site["groups"]
+            self.assertEqual((group["reportCount"], group["historyCount"], len(group["reports"])), (5, 6, 3))
+            self.assertEqual(self.client.get(path + "?category=degraded").json()["total"], 0)
+            examples = self.client.get("/api/public/example-reports").json()
+            self.assertEqual(len(examples["reports"]), 3)
+            for payload in [first, second, examples]:
+                for private in ("secret-key-cipher", "hidden.example", "draft-report", "billing-report", "old-model"):
+                    self.assertNotIn(private, json.dumps(payload))
+
+    def test_stability_reuses_public_snapshot_and_escapes_embedded_data(self):
+        from backend import stability
+        self.site("visible", "site</script><script>bad()", "public.example", True)
+        with patch.object(self.db, "report_rows", side_effect=AssertionError("full report scan")), \
+             patch.object(stability, "snapshot", wraps=stability.snapshot) as compute:
+            html = self.client.get("/relays.html?view=stability").text
+            payload = re.search(r'id="stability-data">(.*?)</script>', html).group(1)
+            self.assertNotIn("<", payload)
+            self.assertNotIn("secret-key-cipher", payload)
+            self.assertEqual(json.loads(payload), self.client.get("/api/public/stability").json())
+            self.assertEqual(compute.call_count, 1)
+            self.client.get("/api/public/stability?model=test-model")
+            self.assertEqual(compute.call_count, 2)
 
     def test_stability_view_has_observation_context_in_plain_html(self):
         response = self.client.get("/relays.html?view=stability")

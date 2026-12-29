@@ -204,6 +204,29 @@ class BackendTests(unittest.TestCase):
         # Existing direct callers that omit pagination keep receiving the original array shape.
         self.assertIsInstance(self.client.get("/api/admin/reports").json(), list)
 
+    def test_admin_report_filters_intersect_before_paging_and_include_legacy_kinds(self):
+        for key, model, status, extra in [
+            ("hit-a", "m", "draft", {"kind": "site_trace"}),
+            ("hit-b", "m", "draft", {"kind": "site_trace"}),
+            ("hit-c", "m-extra", "draft", {"kind": "site_trace"}),
+            ("hit-d", "m", "published", {"kind": "site_trace"}),
+            ("other", "m", "draft", {"kind": "site_trace"}),
+            ("old", "m", "draft", {}),
+            ("old-art", "m", "draft", {"artwork": {"mode": "svg"}}),
+            ("new-art", "m", "draft", {"kind": "site_pelican", "artwork": {"mode": "svg"}}),
+        ]:
+            self.db.save("reports", key, {"station_id": "site", "status": status, "result": {"model": model, **extra}})
+        url = "/api/admin/reports?page=1&page_size=1&model=m&status=draft&kind="
+        first = self.client.get(url + "site_trace&q=hit").json()
+        second = self.client.get(url.replace("page=1", "page=2") + "site_trace&q=hit").json()
+        self.assertEqual((first["total"], first["pages"]), (2, 2))
+        self.assertEqual({p["items"][0]["id"] for p in (first, second)}, {"hit-a", "hit-b"})
+        self.assertEqual(set(first["models"]), {"m", "m-extra"})
+        for kind, key in [("legacy", "old"), ("pelican", "old-art"), ("site_pelican", "new-art")]:
+            self.assertIn(kind, first["kinds"])
+            page = self.client.get(url + kind).json()
+            self.assertEqual((page["total"], page["items"][0]["id"]), (1, key))
+
     def test_station_website_link_persists_and_reaches_public_reports(self):
         url = "https://console.example/register?from=modeltool&campaign=relay"
         station = self.station(website_url=url)

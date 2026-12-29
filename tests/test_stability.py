@@ -1,6 +1,8 @@
 import json
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -8,11 +10,65 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.core import TZ
-from backend.stability import configuration, outcome, snapshot
+from backend.stability import ObservationCache, configuration, outcome, snapshot
 from backend.worker import work_once
 
 
 AT = datetime(2026, 11, 15, 23, 50, tzinfo=TZ).timestamp()
+
+
+class ObservationCacheTests(unittest.TestCase):
+    def test_different_views_overlap_and_duplicate_readers_share_work(self):
+        cache = ObservationCache()
+        both = threading.Barrier(2, timeout=3)
+        def compute(db, model, test, **kwargs):
+            if model != "warm":
+                both.wait()
+            return model
+
+        with patch("backend.stability._observation_window") as scan, \
+                patch("backend.stability.snapshot", side_effect=compute) as render, \
+                ThreadPoolExecutor(4) as pool:
+            cache.get(None, "warm")
+            jobs = [pool.submit(cache.get, None, model) for model in ("a", "a", "b", "warm")]
+            self.assertEqual([job.result(timeout=5) for job in jobs], ["a", "a", "b", "warm"])
+            self.assertEqual(render.call_count, 3)
+            scan.assert_called_once()
+
+    def test_clear_during_computation_does_not_restore_hidden_results(self):
+        cache = ObservationCache()
+        started, release = threading.Event(), threading.Event()
+        def compute(db, model, test, *, window):
+            if window == "before":
+                started.set()
+                self.assertTrue(release.wait(4))
+            return window
+
+        with patch("backend.stability._observation_window", side_effect=["before", "after"]), \
+                patch("backend.stability.snapshot", side_effect=compute), ThreadPoolExecutor(2) as pool:
+            old = pool.submit(cache.get, None)
+            try:
+                self.assertTrue(started.wait(2))
+                cache.clear()
+                self.assertEqual(pool.submit(cache.get, None).result(timeout=2), "after")
+            finally:
+                release.set()
+            self.assertEqual(old.result(), "before")
+            self.assertEqual(cache.get(None), "after")
+
+    def test_retry_failed_scan_or_view_and_refresh_after_expiry(self):
+        cache = ObservationCache()
+        with patch("backend.stability._observation_window", side_effect=[ValueError(), "ok", "new"]) as scan, \
+                patch("backend.stability.snapshot", side_effect=[RuntimeError(), 1, 2]), \
+                patch("backend.stability.time.monotonic", return_value=0) as clock:
+            with self.assertRaises(ValueError):
+                cache.get(None)
+            with self.assertRaises(RuntimeError):
+                cache.get(None)
+            self.assertEqual(cache.get(None), 1)
+            clock.return_value = 31
+            self.assertEqual(cache.get(None), 2)
+            self.assertEqual(scan.call_count, 3)
 
 
 class StabilityTests(unittest.TestCase):
@@ -297,7 +353,7 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual(summary['identity'],detail['identity'])
         self.assertEqual(summary['identity']['status'],'consistent')
         self.assertEqual(summary['identity']['reason'],'model_match')
-        self.assertEqual(summary['identity']['rule_version'],3)
+        self.assertEqual(summary['identity']['rule_version'],5)
         self.assertEqual(self.db.get('reports',key),before)
 
     def test_unmeasured_and_inconclusive_quality_are_not_normal(self):

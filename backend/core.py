@@ -176,11 +176,18 @@ class Database:
                 record["result"] = normalize_report(record["result"], json.loads(row["trace_summary"]) if row["trace_summary"] else None)
                 yield record
 
-    def report_summary_page(self, page=1, page_size=20, status="", search=""):
+    def report_summary_page(self, page=1, page_size=20, status="", search="", model="", kind=""):
         """Return one lightweight, filtered report page from the indexed summary table."""
         from .report_quality import normalize_report
+        from .report_summaries import REPORT_KIND
         clauses = []
         args = []
+        if model:
+            clauses.append("model=?")
+            args.append(model)
+        if kind:
+            clauses.append(f"{REPORT_KIND}=?")
+            args.append(kind)
         if status:
             clauses.append("json_extract(data,'$.status')=?")
             args.append(status)
@@ -196,6 +203,9 @@ class Database:
             args.extend([pattern] * 6)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self.connect() as con:
+            con.execute("BEGIN")
+            models = [r[0] for r in con.execute("SELECT DISTINCT model FROM report_summaries WHERE model > ''")]
+            kinds = [r[0] for r in con.execute(f"SELECT DISTINCT {REPORT_KIND} FROM report_summaries")]
             total = con.execute("SELECT count(*) FROM report_summaries" + where, args).fetchone()[0]
             pages = max(1, (total + page_size - 1) // page_size)
             page = min(page, pages)
@@ -213,7 +223,8 @@ class Database:
                 "kind": result.get("kind"),
                 "artwork": {k: v for k, v in result.get("artwork", {}).items() if k != "html"},
             })
-        return {"items": items, "total": total, "page": page, "pages": pages, "page_size": page_size}
+        return {"items": items, "total": total, "page": page, "pages": pages, "page_size": page_size,
+                "models": models, "kinds": kinds}
 
     def audit(self, actor, action, target, con=None):
         if con is None:

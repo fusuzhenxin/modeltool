@@ -30,6 +30,6 @@ test('历史报告有完整指纹证据时重新计算旧版一刀切结论，�
   const identity = quality.identity(report);
   assert.equal(identity.status,'consistent');
   assert.equal(identity.reason,'model_match');
-  assert.equal(identity.rule_version,3);
+  assert.equal(identity.rule_version,5);
   assert.equal(JSON.stringify(report),before);
 });

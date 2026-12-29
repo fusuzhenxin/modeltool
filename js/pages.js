@@ -7,6 +7,20 @@ const App = {
   paused: false,
   phase: "think",
   show: "all",
+  loadPageReports(page) {
+    // Only pages that render public reports opt in. Detection tools use their own data.
+    if (typeof PublicData === "undefined") return null;
+    if (page === "home") return PublicData.load(true, false, true, "home");
+    if (page === "stations") return PublicData.load(true, false, true, "stations");
+    if (page !== "relays" && page !== "examples") return null;
+
+    const query = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
+    if (page === "examples") return query.get("id") ? null : PublicData.load(true, false, true, "examples");
+    if (query.get("view") === "stability") return null; // RelayStability fetches its own statistics.
+    if (query.get("id")) return PublicData.load(false, false, true);
+    if (query.get("view") === "artworks") return PublicData.load(true, false, true, "artworks");
+    return PublicData.load(true, false, true, "daily");
+  },
   async start(page) {
     if (page === "result" && new URLSearchParams(location.search).get("view") === "artwork") {
       await showStandaloneArtwork();
@@ -14,14 +28,12 @@ const App = {
     }
     const startToken = {};
     App.startToken = startToken;
-    const relayQuery = page === "relays" && typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
-    const stabilityView = relayQuery?.get("view") === "stability";
-    const dailyView = relayQuery && !relayQuery.get("id") && !["stability", "artworks"].includes(relayQuery.get("view"));
     const contentReady = typeof PublicData !== "undefined" ? PublicData.loadContent() : null;
-    const publicReady = stabilityView || ["relayApply", "claude", "points", "login", "traceHistory"].includes(page) ? contentReady : typeof PublicData !== "undefined" ? PublicData.load(!relayQuery?.get("id"), false, true, page === "home" ? "home" : dailyView ? "daily" : "") : null;
+    const publicReady = App.loadPageReports(page);
     if (typeof Api !== "undefined") Api.outputTokenLimit = 0;
-    await Store.init();
-    if (page === "trace" && typeof Trace !== "undefined") await Trace.loadBank().catch(() => null);
+    if (page === "trace") {
+      await Promise.all([Store.init(), Trace.loadBank()]);
+    } else await Store.init();
     if (App.startToken !== startToken) return;
     UI.bind();
     App.page = page;
@@ -34,7 +46,7 @@ const App = {
     App.rush = false;
     App.runError = "";
     App.runToken = {};
-    const waitForPublic = !stabilityView && typeof PublicData !== "undefined" && PublicData.loading && ["relays", "stations", "examples"].includes(page);
+    const waitForPublic = publicReady && page !== "home" && PublicData.loading;
     if (waitForPublic) {
       document.getElementById("app").innerHTML = UI.shell(page,
         '<section class="panel"><div class="panel-bd" role="status" aria-live="polite"><h1>正在加载页面数据</h1><p>导航已可使用，公开数据正在读取中…</p></div></section>');
@@ -46,6 +58,7 @@ const App = {
       if (typeof SiteAnnouncements !== "undefined" && typeof PublicData !== "undefined") SiteAnnouncements.mount(PublicData.announcements, page === "home");
       if (typeof Ads !== "undefined") Ads.mount(page);
     });
+    if (!publicReady) return contentPaint;
     await publicReady;
     if (App.startToken !== startToken) return;
     if (waitForPublic) App.paint(page);
@@ -336,10 +349,20 @@ function createLiveTask(kind, opts) {
     suiteTotal: opts.suiteTotal || 0
   });
 }
+// With both browser stores unavailable, keep the running test and its result in memory.
+function openTaskPage(page, id) {
+  const url = page + ".html?" + (page === "detect" ? "suite=done" : "id=" + encodeURIComponent(id));
+  if (!Store.volatileTasks()) {
+    location.href = url;
+    return;
+  }
+  history.replaceState(null, "", url);
+  App.start(page);
+}
 function launchTask(kind, opts) {
   const task = createLiveTask(kind, opts);
   if (!task) return;
-  location.href = "run.html?id=" + encodeURIComponent(task.id);
+  openTaskPage("run", task.id);
 }
 function discardPendingSuite(suiteId, keepId) {
   const ids = Store.tasks()
@@ -353,12 +376,12 @@ function suiteFollow(task) {
     .filter((item) => item.suiteId === task.suiteId && item.status === "pending")
     .sort((a, b) => a.suiteStep - b.suiteStep)[0];
   if (next) {
-    location.href = "run.html?id=" + encodeURIComponent(next.id);
+    openTaskPage("run", next.id);
     return true;
   }
   const open = Store.tasks().some((item) => item.suiteId === task.suiteId && (item.status === "running" || item.status === "pending"));
   if (!open) {
-    location.href = "detect.html?suite=done";
+    openTaskPage("detect");
     return true;
   }
   return false;
@@ -1671,7 +1694,7 @@ const Pages = {
     const task = Store.task(qs().id || "");
     if (!task) return UI.shell("", `<div class="empty"><h3>找不到这份报告</h3><a href="index.html">回首页</a></div>`);
     if (task.status === "running") {
-      location.href = "run.html?id=" + encodeURIComponent(task.id);
+      openTaskPage("run", task.id);
       return UI.shell("", `<div class="empty"><h3>测试还在进行</h3></div>`);
     }
     if (task.pelicanMode || task.html) return artworkResult(task);
@@ -1817,6 +1840,7 @@ const Pages = {
         <a class="btn btn-ghost btn-sm" href="trace-history.html" aria-label="历史检测记录 · 趋势图与报告对比">${UI.icon("clock")}<span>历史检测记录<span class="trace-history-extra"> · 趋势图与报告对比</span></span>${UI.icon("arrow")}</a>
       </div>
       <div class="trace-modes" role="group" aria-labelledby="trace-method-title"><button class="${manualMode ? "" : "active"}" type="button" data-action="trace-mode" data-mode="api" aria-pressed="${!manualMode}"><strong>API 自动检测</strong><span>使用已配置的接口和密钥</span></button><button class="${manualMode ? "active" : ""}" type="button" data-action="trace-mode" data-mode="manual" aria-pressed="${manualMode}"><strong>手动检测 · 免填密钥</strong><span>复制题目，粘贴模型回答</span></button></div>
+      <p id="trace-bank-notice" class="note" role="status" ${traceBank.notice ? "" : "hidden"}>${UI.esc(traceBank.notice || "")}</p>
       <article class="panel" id="trace-api" ${manualMode ? "hidden" : ""}>
         <div class="panel-bd">
           <div class="form-row" style="grid-template-columns: 1.4fr auto">
@@ -1874,7 +1898,6 @@ const Pages = {
     status() { if (typeof Official !== "undefined") Official.load(false); },
     works() { paintWorkFrames(); },
     trace() {
-      if (typeof Trace !== "undefined") Trace.loadBank().catch(() => {});
       Trace.bindManual();
       bindTraceRecent();
       if (location.hash.indexOf("preview=1") >= 0 && typeof Poster !== "undefined" && Poster.live && Poster.live.kind === "trace") Poster.open(Poster.live);
@@ -1912,7 +1935,7 @@ const Pages = {
       const id = qs().id;
       const task = Store.task(id);
       if (!task) return;
-      if (task.status === "done") { location.href = "result.html?id=" + encodeURIComponent(id); return; }
+      if (task.status === "done") { openTaskPage("result", id); return; }
       if (task.status === "pending") {
         if (!ensureApi()) return;
         Store.startPending(id);
@@ -1943,7 +1966,7 @@ const Pages = {
         if (suiteFollow(finished)) return;
         UI.toast("测试完成，正在打开报告");
         setTimeout(() => {
-          if (App.runToken === token) location.href = "result.html?id=" + encodeURIComponent(id);
+          if (App.runToken === token) openTaskPage("result", id);
         }, 600);
       };
       const liveLoop = async () => {
@@ -2006,17 +2029,17 @@ const Pages = {
               dimension: "generate",
               difficulty: "medium"
             }];
-            Store.save();
+            Store.save(id);
             App.busy = false;
             if (!current.html) {
               App.paused = true;
               App.runError = "模型有回复，但没有找出可展示的 HTML 或 SVG。可以在报告里看原文。";
               Store.finish(id);
-              location.href = "result.html?id=" + encodeURIComponent(id);
+              openTaskPage("result", id);
               return;
             }
             const finished = Store.finish(id);
-            if (!suiteFollow(finished)) location.href = "result.html?id=" + encodeURIComponent(id);
+            if (!suiteFollow(finished)) openTaskPage("result", id);
           } catch (err) {
             if (App.runToken !== token) return;
             App.busy = false;
@@ -2049,7 +2072,7 @@ const Pages = {
           item.compatibility = result.compatibility;
           item.choice = result.choice;
           item.correct = result.choice === item.answer;
-          Store.save();
+          Store.save(id);
           App.phase = "show";
           App.busy = false;
           paint();
@@ -2088,7 +2111,7 @@ const Pages = {
           App.timer = null;
           paint();
           UI.toast("测试完成，正在打开报告");
-          setTimeout(() => { location.href = "result.html?id=" + encodeURIComponent(id); }, 700);
+          setTimeout(() => { openTaskPage("result", id); }, 700);
           return;
         }
         Store.saveCursor(id, next);
@@ -2364,7 +2387,7 @@ Actions["start-setup"] = (el) => {
       pending.count = Number(Form.get("setup-count", String(pending.count || 10)));
       pending.items = [];
       Store.startPending(pendingId);
-      location.href = "run.html?id=" + encodeURIComponent(pendingId);
+      openTaskPage("run", pendingId);
       return;
     }
   }
@@ -2379,7 +2402,7 @@ Actions["open-task"] = (el) => {
       const active = Store.tasks()
         .filter((item) => item.suiteId === task.suiteId && (item.status === "running" || item.status === "pending"))
         .sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || a.suiteStep - b.suiteStep)[0];
-      location.href = "run.html?id=" + encodeURIComponent((active || task).id);
+      openTaskPage("run", (active || task).id);
       return;
     }
     if (!task.items.length && Engine.moduleOf(task.kind) === "basic") {
@@ -2387,7 +2410,7 @@ Actions["open-task"] = (el) => {
       return;
     }
     Store.startPending(task.id);
-    location.href = "run.html?id=" + encodeURIComponent(task.id);
+    openTaskPage("run", task.id);
     return;
   }
   location.href = taskLink(task);
@@ -2475,7 +2498,7 @@ Actions["finish-now"] = (el) => {
   }
   if (App.timer) clearInterval(App.timer);
   Store.finish(id);
-  location.href = "result.html?id=" + encodeURIComponent(id);
+  openTaskPage("result", id);
 };
 Actions["download-html"] = (el) => {
   const task = Store.task(el.dataset.id);
@@ -2741,7 +2764,7 @@ Actions["start-suite"] = () => {
   if (App.suiteStarting) return;
   const active = activeSuiteTask();
   if (active) {
-    location.href = "run.html?id=" + encodeURIComponent(active.id);
+    openTaskPage("run", active.id);
     return;
   }
   if (!ensureApi()) return;
@@ -2771,7 +2794,7 @@ Actions["start-suite"] = () => {
     App.suiteStarting = false;
     return;
   }
-  location.href = "run.html?id=" + encodeURIComponent(tasks[0].id);
+  openTaskPage("run", tasks[0].id);
 };
 Actions["stop-run"] = (el) => {
   const task = Store.task(el.dataset.id);

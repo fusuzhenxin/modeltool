@@ -878,6 +878,7 @@ table.grid tbody tr:hover td { background: var(--soft); }
 }
 .ring .num small { font-size: 12px; color: var(--faint); font-weight: 650; margin-top: 4px; }
 
+.grid-side > .panel { min-width: 0; }
 .grid-side > .judge-card { align-self: start; }
 .judge {
   display: flex;

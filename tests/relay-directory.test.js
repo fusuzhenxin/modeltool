@@ -19,6 +19,12 @@ function directory(search = "", publicData) {
   return vm.runInContext("({ directory: RelayDirectory, reports: RELAY_PUBLIC })", context);
 }
 
+test("站点列表加载失败时提供重试并区分无匹配结果", () => {
+  const html = directory("?q=test", {live:true,failed:true}).directory.stationsPage();
+  assert.match(html, /重新加载/);
+  assert.doesNotMatch(html, /没有符合条件|已登记 0 家/);
+});
+
 function artworkData() {
   const reports = Array.from({ length: 9 }, (_, i) => ({
     id: "art-" + i, domain: "station.example", stationName: "作品站", model: i % 2 ? "model-b" : "model-a",
@@ -231,7 +237,7 @@ test("协议通过不等于没有掺水，指纹线索独立汇总和筛选", ()
   assert.equal(group.identity_status, 'mismatch');
   assert.equal(d.matches(group, 'mismatch'), true);
   assert.equal(d.matches(group, 'consistent'), false);
-  assert.match(d.identityBadge(group), /疑似模型不符/);
+  assert.match(d.identityBadge(group), /指纹更接近其他型号/);
   assert.doesNotMatch(d.badge(group.level), /未见掺水/);
   assert.match(d.identityBadge(rows[0]), /未测指纹/);
 });

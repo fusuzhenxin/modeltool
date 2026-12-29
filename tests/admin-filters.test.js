@@ -21,7 +21,7 @@ function setup() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../admin/schedules.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../admin/announcements.js"), "utf8"), context);
   const source = fs.readFileSync(path.join(__dirname, "../admin/admin.js"), "utf8");
-  const patched = source.replace(/  start\(\);\s+return \{ refresh: loadPage \};/, "  return { state, visibleRows, testFilters, listContent, listPage, settingsPage, settingsValues, historyQuery, selectedRows, serialize, announcementFields: row => AdminAnnouncements.fields(row, input, area, select, check, timedFields, imageField) };");
+  const patched = source.replace(/  start\(\);\s+return \{ refresh: loadPage \};/, "  return { state, visibleRows, testFilters, listContent, listPage, settingsPage, settingsValues, historyQuery, listQuery, selectedRows, savePageSelection, serialize, announcementFields: row => AdminAnnouncements.fields(row, input, area, select, check, timedFields, imageField) };");
   assert.notEqual(patched, source);
   vm.runInContext(patched, context);
   const admin = vm.runInContext("Admin", context);
@@ -74,7 +74,9 @@ test("三个页面支持模型、测试项、状态和搜索取交集，模型�
   for (const route of ["jobs", "schedules", "reports"]) {
     const admin = setup();
     Object.assign(admin.state, { route, modelFilter: "m", testFilter: "site_relay", search: "目标", filter: route === "schedules" ? "enabled" : "draft" });
-    assert.equal(JSON.stringify(admin.visibleRows().map(row => row.id)), '["a"]', route);
+    if (route === "schedules") assert.equal(JSON.stringify(admin.visibleRows().map(row => row.id)), '["a"]', route);
+    else assert.deepEqual(Object.fromEntries(new URLSearchParams(admin.listQuery())),
+      {page:"1", page_size:"20", model:"m", kind:"site_relay", status:"draft", q:"目标"});
     const html = admin.testFilters();
     assert.match(html, /id="model-filter"/);
     assert.match(html, /id="test-filter"/);
@@ -98,7 +100,8 @@ test("历史测试和旧骑车报告可分别筛选，明确 kind 优先", () =>
   ] });
   for (const [kind, expected] of [["legacy", "legacy"], ["pelican", "old-art"], ["site_pelican", "new-art"]]) {
     admin.state.testFilter = kind;
-    assert.equal(JSON.stringify(admin.visibleRows().map(row => row.id)), JSON.stringify([expected]));
+    assert.equal(new URLSearchParams(admin.listQuery()).get("kind"), kind);
+    assert.ok(admin.state.rows.some(row => row.id === expected));
   }
   assert.match(admin.testFilters(), /历史测试（未标注项目）/);
 });
@@ -111,13 +114,14 @@ test("选项去重、转义，并保留刷新后暂时无记录的已选模型�
   assert.equal((html.match(/value="retired"/g) || []).length, 1);
   assert.match(html, /value="missing&quot;&lt;img&gt;" selected/);
   assert.doesNotMatch(html, /<img>/);
-  assert.equal(admin.visibleRows().length, 0);
+  admin.state.rows = [];
+  assert.equal(new URLSearchParams(admin.listQuery()).get("model"), 'missing"<img>');
   assert.match(admin.listContent(), /没有符合条件的记录/);
 });
 
 test("过滤发生在分页之前，批量条数使用筛选结果", () => {
   const admin = setup();
-  Object.assign(admin.state, { route: "jobs", modelFilter: "m", rows: Array.from({ length: 30 }, (_, i) => ({ id: "r" + i, station_id: "s", model: i % 2 ? "other" : "m", kind: "site_relay", status: "queued" })) });
+  Object.assign(admin.state, { route: "schedules", modelFilter: "m", rows: Array.from({ length: 30 }, (_, i) => ({ id: "r" + i, station_id: "s", model: i % 2 ? "other" : "m", kind: "site_relay", status: "queued" })) });
   let html = admin.listContent();
   assert.equal((html.match(/data-bulk-id=/g) || []).length, 12);
   assert.doesNotMatch(html, /data-bulk-id="r1"/);
@@ -139,7 +143,11 @@ test("实际 change 事件更新筛选、回到首页并清空旧选择与批量
       assert.equal(admin.state.page, 1);
       assert.equal(admin.state.selected.size, 0);
       assert.equal(admin.state.bulkResult, null);
-      assert.match(admin.renderedList.innerHTML, /共 \d+ 条记录/);
+      if (route === "schedules") assert.match(admin.renderedList.innerHTML, /共 \d+ 条记录/);
+      else {
+        assert.match(admin.renderedList.innerHTML, /正在查询/);
+        assert.doesNotMatch(admin.renderedList.innerHTML, /data-bulk-id/);
+      }
     }
   }
 });
@@ -156,8 +164,13 @@ test("搜索事件保留模型与测试项条件，并重置分页和旧选择",
     assert.equal(admin.state.page, 1);
     assert.equal(admin.state.selected.size, 0);
     assert.equal(admin.state.bulkResult, null);
-    assert.equal(JSON.stringify(admin.visibleRows().map(row => row.id)), '["a","d"]');
-    assert.match(admin.renderedList.innerHTML, /共 2 条记录/);
+    if (route === "schedules") {
+      assert.equal(JSON.stringify(admin.visibleRows().map(row => row.id)), '["a","d"]');
+      assert.match(admin.renderedList.innerHTML, /共 2 条记录/);
+    } else {
+      assert.equal(new URLSearchParams(admin.listQuery()).get("q"), "目标");
+      assert.doesNotMatch(admin.renderedList.innerHTML, /data-bulk-id/);
+    }
   }
 });
 
@@ -169,6 +182,17 @@ test("全选筛选结果跨页且仅选择匹配记录，翻页保留筛选与�
       const button = { dataset: { action } };
       await admin.handlers.click({ target: { closest() { return button; } } });
     };
+    if (route !== "schedules") {
+      const matches = admin.state.rows.filter(row => row.model === "m");
+      admin.state.rows = matches.slice(0, 20);
+      await click("bulk-filter");
+      admin.savePageSelection();
+      admin.state.rows = matches.slice(20);
+      await click("bulk-filter");
+      assert.deepEqual(Array.from(admin.selectedRows(), row => row.id), matches.map(row => row.id));
+      assert.match(admin.listContent(), /选择本页全部记录/);
+      continue;
+    }
     admin.state.selected.add("r1");
     await click("bulk-filter");
     assert.equal(JSON.stringify([...admin.state.selected]), JSON.stringify(Array.from({ length: 25 }, (_, i) => "r" + i * 2)));
@@ -220,9 +244,9 @@ test("历史筛选包含精确模型、排除状态和北京时间日期，保�
   const admin=setup();
   Object.assign(admin.state,{route:"jobs",historyMode:true,page:3,modelFilter:"gpt 6",testFilter:"site_relay",stationFilter:"s",exclusionFilter:"included",filter:"failed",startDate:"2026-11-24",endDate:"2026-11-30",search:"HTTP 502"});
   const query=new URLSearchParams(admin.historyQuery());
-  assert.deepEqual(Object.fromEntries(query),{page:"3",page_size:"12",station_id:"s",model:"gpt 6",kind:"site_relay",status:"failed",exclusion:"included",q:"HTTP 502",start:"2026-11-24",end:"2026-11-30"});
-  admin.state.historySelected.set("previous",{id:"previous",model:"old"});
-  admin.state.historySelected.set("unselected",{id:"unselected"});
+  assert.deepEqual(Object.fromEntries(query),{page:"3",page_size:"20",station_id:"s",model:"gpt 6",kind:"site_relay",status:"failed",exclusion:"included",q:"HTTP 502",start:"2026-11-24",end:"2026-11-30"});
+  admin.state.pageSelection.set("previous",{id:"previous",model:"old"});
+  admin.state.pageSelection.set("unselected",{id:"unselected"});
   admin.state.rows=[{id:"current",model:"new"}];
   admin.state.selected=new Set(["previous","current"]);
   assert.equal(JSON.stringify(admin.selectedRows().map(row=>row.id)),JSON.stringify(["previous","current"]));

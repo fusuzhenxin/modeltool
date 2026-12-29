@@ -92,12 +92,22 @@ def report_heading(db, site, report):
     return heading
 
 
-def render(db, template, path, query):
+def render(db, template, path, query, observations=None):
+    from .public_report_feed import PAGE_SIZE, report_counts, report_rows, visible_stations
     station = query.get("station", "")
     report_id = query.get("id", "") if path == "relays.html" else ""
     preview_total = None
-    if path == "relays.html" and not report_id and query.get("view") not in ("stability", "artworks"):
-        from .public_report_feed import PAGE_SIZE, report_counts, report_rows, visible_stations
+    gallery = None
+    if path == "relays.html" and not report_id and query.get("view") == "artworks":
+        from .public_report_feed import artwork_page
+        stations = visible_stations(db)
+        station = ""
+        gallery = artwork_page(db, stations, query)
+        reports = [dict(row, station_id=row["stationId"]) for row in gallery["reports"]]
+        preview_total, page, pages = gallery["total"], gallery["page"], gallery["pages"]
+        payload = json.dumps(gallery, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        template = template.replace("</head>", '<script type="application/json" id="artwork-data">' + payload + '</script></head>')
+    elif path == "relays.html" and not report_id and query.get("view") != "stability":
         requested_date = query.get("date", "")
         try:
             valid_date = datetime.strptime(requested_date, "%Y-%m-%d").strftime("%Y-%m-%d") == requested_date
@@ -113,6 +123,11 @@ def render(db, template, path, query):
             page = min(pages, max(1, int(requested_page))) if requested_page.isascii() and requested_page.isdigit() and len(requested_page) < 12 else 1
             reports = [dict(row, station_id=row["stationId"]) for row in
                        report_rows(con, stations, date, station, PAGE_SIZE, (page - 1) * PAGE_SIZE)]
+    elif path == "stations.html" or (not report_id and query.get("view") == "stability"):
+        stations = visible_stations(db)
+        with db.connect() as con:
+            reports = [dict(row, station_id=row["stationId"]) for row in
+                       report_rows(con, stations, station=station, limit=30)]
     else:
         stations, reports = public_rows(db, report_id or None)
     selected = reports[0] if report_id and reports else None
@@ -141,6 +156,11 @@ def render(db, template, path, query):
         if details:
             description += "。" + "，".join(details)
         description += "。可在同一站点的历史报告中找到其他日期的结果，按相同模型和检测项目逐次核对。单次记录对应当时的接口表现，近七天抽样情况可在该站的稳定性观察中查看。"
+    elif gallery:
+        heading = "中转站鹈鹕骑车作品"
+        description = "查看各中转站、模型在测试中生成的已公开作品，支持 SVG、2D 和 3D。可按站点、模型、日期和作品类型筛选，打开报告查看代码结构分和测试结果。"
+        pagination_query = {"view": "artworks", **gallery["filters"]}
+        canonical = link(view="artworks", **({"page": page} if page > 1 and not gallery["filters"] else {}))
     elif site:
         reports = [r for r in reports if r["station_id"] == site["id"]]
         heading = site["name"] + " · 公开检测报告"
@@ -165,7 +185,7 @@ def render(db, template, path, query):
     elif path == "stations.html":
         description += "可按名称或域名查找中转站，查看该站历次公开检测记录和近七天的稳定性观察。"
         description += "遇到名字相似的站点，可以先核对完整域名，再进入档案查看具体日期、请求模型和当次公开报告里的分项检测结论，或对照同一站点不同时段的抽样结果。"
-    if preview_total is not None:
+    if preview_total is not None and not gallery:
         pagination_query = {"date": date}
         if station:
             pagination_query["station"] = station
@@ -180,14 +200,18 @@ def render(db, template, path, query):
         pieces.append(f'<h2>{escape(site["name"])}</h2><p>{escape(site["domain"])}</p>')
         if site.get("description"):
             pieces.append('<p>' + escape(str(site["description"])) + '</p>')
-    else:
+    elif not gallery:
         pieces.append('<h2>已公开的中转站</h2><ul>')
         for s in ordered:
             pieces.append(f'<li><a href="{escape(link(station=s["domain"]))}">{escape(s["name"])}</a> — {escape(s["domain"])}</li>')
         pieces.append('</ul>')
     if query.get("view") == "stability" and path == "relays.html" and not selected:
         from .stability import snapshot
-        observation = snapshot(db, str(query.get("model", ""))[:150], str(query.get("test", ""))[:64])
+        read = observations.get if observations is not None else snapshot
+        observation = read(db, str(query.get("model", ""))[:150], str(query.get("test", ""))[:64])
+        # Keep this outside #app: the initial page paint replaces the crawlable preview.
+        payload = json.dumps(observation, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        template = template.replace("</head>", '<script type="application/json" id="stability-data">' + payload + '</script></head>')
         test_label = next((t["label"] for t in observation["tests"] if t["id"] == observation["selected_test"]), "暂无有效样本")
         pieces.append('<h2>近 7 天抽样观察</h2><p>' + escape(f'{observation["start"]} 至 {observation["end"]}（北京时间） · {observation["selected_model"]} · {test_label}') + '</p><ul>')
         for stats in observation["stations"]:

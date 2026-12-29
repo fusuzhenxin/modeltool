@@ -70,7 +70,7 @@ test('清除本机数据只删除本站记录，取消时不操作任何数据',
   await r.api.clearLocalData();
   assert.deepEqual([...local.values.keys()], ['unrelated-widget']);
   assert.deepEqual([...session.values.keys()], ['unrelated-widget']);
-  assert.deepEqual(deleted, ['model-eval-seal-v1']);
+  assert.deepEqual(deleted, ['model-eval-seal-v1', 'modeltool-trace-detector']);
   assert.match(messages.at(-1), /服务器数据未删除/);
 });
 

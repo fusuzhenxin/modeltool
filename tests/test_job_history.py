@@ -75,10 +75,10 @@ class JobHistoryTests(unittest.TestCase):
         self.assertEqual(self.history(q='%')['total'],0)
 
     def test_auth_validation_and_empty_history(self):
-        for params in ({'page':0},{'page_size':101},{'exclusion':'anything'},{'status':'partial'},
+        for params in ({'page':0},{'page_size':201},{'exclusion':'anything'},{'status':'partial'},
                        {'start':'2026-11-16','end':'2026-11-15'},{'end':'9999-12-31'}, {'start':'invalid'}):
             self.assertEqual(self.client.get('/api/admin/job-history',params=params).status_code,422)
-        self.assertEqual(self.history()['total'],0)
+        self.assertEqual(self.history(page_size=200)['total'],0)
         self.client.cookies.clear()
         self.assertEqual(self.client.get('/api/admin/job-history').status_code,401)
 

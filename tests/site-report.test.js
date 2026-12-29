@@ -30,7 +30,7 @@ test("原版试题明细展示打乱后的选项和正确答案，并转义题�
 test("指纹仅展示候选、有效份数和库外提示，不把作品或候选概率算作能力得分", () => {
   const html = renderer.render([{kind:"trace", name:"模型指纹检测", prediction_name:"<model>", probability:.75, used_outputs:2, known:false, built_at:"2026-11-09", model_count:20, results:[{display_name:"<candidate>", probability:.75, profile_similarity:.8}]}, {kind:"pelican", name:"作品", score:100, html:"<script>alert(1)</script>"}], esc);
   assert.match(html, /<h2>&lt;model&gt;<\/h2>/);
-  assert.match(html, /第一候选占比<\/span><strong>75.00<small>%/);
+  assert.match(html, /第一候选占比<\/span><strong>—<\/strong>/);
   assert.match(html, /宣称模型不在指纹库内/);
   assert.match(html, /有效回答不足 3 份/);
   assert.match(html, /&lt;candidate&gt;/);

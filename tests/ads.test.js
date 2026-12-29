@@ -52,7 +52,8 @@ test("左右全站赞助独立展示和关闭，历史浮条使用左侧",()=>{
   const html=api.zone("left");
   assert.equal((html.match(/class="ad-creative /g)||[]).length,1);
   assert.match(html,/站点1/);
-  assert.match(html,/访问站点/);
+  assert.doesNotMatch(html,/访问站点/);
+  assert.match(html,/href="https:\/\/example.com\/1/);
   assert.match(html,/关闭全站赞助位 · 左侧/);
   assert.doesNotMatch(html,/站点0|站点2/);
   assert.match(api.zone("right"),/站点0/);
@@ -74,7 +75,7 @@ test("页尾以卡片展示真实赞助商，最多五条且不使用示例填�
   assert.equal((api.zone("footer").match(/ad-creative--card/g)||[]).length,5);
 });
 
-test("所有页面包含左右全站位，执行页同样挂载且不依赖页面类型",()=>{
+test("工具和执行页包含左右全站位，登录和合作页不挂载",()=>{
   const {api,publicData,context}=ads("www.modeltool.cn");
   publicData.ads=["left","right"].map(placement=>({placement,title:placement,link:"https://example.com"}));
   const center={children:[],querySelector(){return null;}};
@@ -87,7 +88,11 @@ test("所有页面包含左右全站位，执行页同样挂载且不依赖页�
   let mounted=[];
   api.insert=(_,html)=>{if(html) mounted.push(html);};
   api.updateFloating=()=>{};
-  for (const page of ["home","trace","run","login","relays"]) {
+  for (const page of ["login","cooperate"]) {
+    mounted=[];api.mount(page);
+    assert.equal(mounted.length,0,page);
+  }
+  for (const page of ["home","trace","run","relays"]) {
     mounted=[];api.mount(page);
     assert.equal(mounted.length,2,page);
     assert.match(mounted[0],/data-ad-zone="left"/,page);

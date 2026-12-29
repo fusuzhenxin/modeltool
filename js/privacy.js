@@ -34,12 +34,16 @@ const Privacy = (() => {
           if (/^(model-eval-|modeltool-|modeltrace-)/.test(key || "")) storage.removeItem(key);
         }
       }
-      const removed = await new Promise((resolve, reject) => {
-        const request = indexedDB.deleteDatabase("model-eval-seal-v1");
+      const removeDatabase = name => new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
         request.onsuccess = () => resolve(true);
         request.onerror = () => reject(request.error);
         request.onblocked = () => resolve(false);
       });
+      const [removed, cacheRemoved] = await Promise.all([
+        removeDatabase("model-eval-seal-v1"), removeDatabase("modeltool-trace-detector")
+      ]);
+      if (removed && !cacheRemoved) return status("本机接口配置、密钥和检测记录已清除。指纹库缓存仍被其他标签页占用，请关闭本站其他标签页后重试。");
       status(removed ? "本机接口配置、密钥和检测记录已清除。其他已打开的检测页可能仍有内存数据，请关闭或刷新。服务器数据未删除。" : "本机记录和密钥密文已清除；加密钥匙仍被其他标签页占用，请关闭本站其他标签页后重试。服务器数据未删除。");
     } catch (_) { status("部分本机数据未能清除。请通过浏览器的网站数据设置清除本站数据后重试。"); }
   }

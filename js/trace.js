@@ -2,7 +2,7 @@
    ModelTrace remains available for legacy analysis. See vendor/README.md for provenance. */
 const Trace = (() => {
   let bankPromise = null;
-  let detectorPromise = null;
+  let detectorSlot = null;
   let loadedBank = null;
   let manualDraft = null;
   const historyPrefix = "modeltool-trace-history:";
@@ -87,14 +87,15 @@ const Trace = (() => {
     if (panel) { panel.innerHTML = manualHtml(); manual().challenges.forEach((_, index) => updateManualCount(index)); }
   }
 
-  async function makePayload(outputs, bank, claimed, method) {
-    return Object.assign({}, await analyze(outputs, bank), {
+  async function makePayload(outputs, bank, claimed, method, detector) {
+    return Object.assign({}, await analyze(outputs, bank, detector), {
       engine: "lm-detector-v2",
       claimed,
       known: !!baselineId(claimed, bank),
       baseline_model: baselineId(claimed, bank),
       source_revision: bank.source.revision,
       built_at: String(bank.built_at || "").slice(0, 10),
+      cached_bank: bank.cached === true,
       model_count: bank.models.length,
       errors: [], method, at: Engine.now()
     });
@@ -108,7 +109,7 @@ const Trace = (() => {
     }
     const claimed = draft.claimed.trim();
     if (typeof TestUsage !== "undefined") TestUsage.start("trace_manual");
-    const payload = await makePayload(outputs, await loadBank(), claimed, "manual");
+    const payload = await makePayload(outputs, await loadBank(true), claimed, "manual");
     remember(payload);
     return payload;
   }
@@ -120,9 +121,9 @@ const Trace = (() => {
     return expected ? Math.max(80, Math.ceil(expected * 0.55)) : 80;
   }
 
-  async function analyze(outputs, bank) {
+  async function analyze(outputs, bank, pinnedDetector) {
     if (!bank.detector_file) return ModelTraceCore.analyzeGlobalOutputs(outputs, bank);
-    const detector = await loadDetector(bank);
+    const detector = pinnedDetector || await loadDetector(bank);
     const result = LMFingerprintCore.analyzeSharedOutputs(outputs, bank, detector, { allowPartial: true });
     const familyProbability = typeof result.probability === "number"
       ? result.results.filter((item) => item.family === result.family_prediction).reduce((sum, item) => sum + item.probability, 0) : null;
@@ -141,35 +142,107 @@ const Trace = (() => {
     return !baselineId(claimed) && typeof TokenTrace !== "undefined" && !!TokenTrace.referenceId(claimed);
   }
 
-  function loadDetector(bank) {
-    if (!detectorPromise) {
-      detectorPromise = fetch(bank.detector_file + "?v=" + bank.detector_sha256.slice(0, 12)).then(async (response) => {
-        if (!response.ok) throw new Error("指纹参考数据没有加载成功，请稍后重试");
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (value) => value.toString(16).padStart(2, "0")).join("");
-        if (digest !== bank.detector_sha256) throw new Error("指纹参考数据校验失败，请刷新页面重试");
-        const detector = LMFingerprintCore.decodeDetector(bytes);
-        if (detector.source_reference_sha256 !== bank.source.reference_sha256 || detector.rerank_version !== bank.rerank_version || !LMFingerprintCore.supportsSharedDetector(bank, detector)) throw new Error("指纹库与检测器版本不一致，请刷新页面重试");
-        return detector;
-      }).catch((error) => { detectorPromise = null; throw error; });
+  function compatible(bank, detector) {
+    if (detector.source_reference_sha256 !== bank.source.reference_sha256 ||
+        detector.rerank_version !== bank.rerank_version ||
+        !LMFingerprintCore.supportsSharedDetector(bank, detector)) {
+      throw new Error("指纹库与检测器版本不一致，请刷新页面重试");
     }
-    return detectorPromise;
+    return detector;
   }
 
-  function loadBank() {
-    if (!bankPromise) {
-      bankPromise = fetch("data/lm-fingerprint-bank.json?v=20261221-32eb2a4").then((response) => {
-        if (!response.ok) throw new Error("指纹库没有加载成功");
-        return response.json();
-      }).then((bank) => {
-        if (!Array.isArray(bank.models) || !bank.models.length || bank.detector_file !== "data/lm-fingerprint-detector.bin" || !/^[a-f0-9]{64}$/.test(bank.detector_sha256 || "")) throw new Error("指纹库格式不正确，请刷新页面重试");
-        loadedBank = bank;
-        return bank;
-      }).catch((error) => {
-        bankPromise = null;
-        throw error;
-      });
+  async function decodeVerified(bytes, hash) {
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      value => value.toString(16).padStart(2, "0")).join("");
+    if (digest !== hash) throw new Error("指纹参考数据校验失败，请刷新页面重试");
+    return LMFingerprintCore.decodeDetector(bytes);
+  }
+
+  async function readDetector(bank, cache) {
+    const hash = bank.detector_sha256;
+    const saved = await cache?.read(hash);
+    if (saved != null) {
+      let detector;
+      try { detector = await decodeVerified(saved, hash); }
+      catch (_) { await cache.remove(hash); }
+      if (detector) {
+        compatible(bank, detector);
+        if (!bank.cached) await cache.rememberBank?.(bank);
+        return detector;
+      }
     }
+    if (bank.cached) throw new Error("浏览器中没有完整且可用的指纹库，请联网重试");
+    let bytes;
+    try {
+      const response = await fetch(bank.detector_file + "?v=" + hash.slice(0, 12), {
+        signal: globalThis.AbortSignal?.timeout?.(180000)
+      });
+      if (!response.ok) throw new Error();
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch (_) {
+      throw new Error("指纹参考数据下载失败，请检查网络后重试");
+    }
+    const detector = compatible(bank, await decodeVerified(bytes, hash));
+    await cache?.replace(hash, bytes, bank);
+    return detector;
+  }
+
+  function loadDetector(bank) {
+    const hash = bank.detector_sha256;
+    if (detectorSlot?.hash === hash) {
+      return detectorSlot.ready.then(detector => compatible(bank, detector));
+    }
+    const ready = typeof TraceCache === "undefined" ? readDetector(bank)
+      : TraceCache.exclusive(() => readDetector(bank, TraceCache));
+    detectorSlot = { hash, ready };
+    ready.catch(() => { if (detectorSlot?.ready === ready) detectorSlot = null; });
+    return ready;
+  }
+
+  function validBank(bank) {
+    return Array.isArray(bank?.models) && bank.models.length &&
+      bank.models.every(model => typeof model?.id === "string" && model.id) &&
+      typeof bank.built_at === "string" && bank.source?.reference_sha256 &&
+      bank.detector_file === "data/lm-fingerprint-detector.bin" && /^[a-f0-9]{64}$/.test(bank.detector_sha256 || "");
+  }
+
+  async function fetchBank() {
+    // Keep both checks within the original 15s budget. Never retry a model request.
+    for (const timeout of [8000, 7000]) {
+      try {
+        const response = await fetch("data/lm-fingerprint-bank.json?check=" + Date.now(), {
+          cache: "no-store", signal: globalThis.AbortSignal?.timeout?.(timeout)
+        });
+        if (!response.ok) continue;
+        const bank = await response.json();
+        if (validBank(bank)) return { ...bank, cached: false };
+      } catch (_) { /* A timeout or truncated response can be transient. */ }
+    }
+    const saved = loadedBank || (typeof TraceCache !== "undefined" && await TraceCache.read("bank"));
+    if (!validBank(saved)) throw new Error("无法确认最新指纹库版本，浏览器暂无可用缓存，请联网重试");
+    const fallback = { ...saved, cached: true };
+    // Check the binary and the exact model list before offering a cached bank.
+    await loadDetector(fallback);
+    return fallback;
+  }
+
+  function bankNotice() {
+    return loadedBank?.cached
+      ? "暂时无法检查更新，正在使用已校验的本地指纹库（" + loadedBank.built_at.slice(0, 10) + "）。"
+      : "";
+  }
+
+  function loadBank(refresh = false) {
+    if (!refresh && loadedBank) return Promise.resolve(loadedBank);
+    if (!bankPromise) bankPromise = fetchBank().then(bank => {
+      loadedBank = bank;
+      const notice = document.getElementById("trace-bank-notice");
+      if (notice) {
+        notice.textContent = bankNotice();
+        notice.hidden = !bank.cached;
+      }
+      return bank;
+    }).finally(() => { bankPromise = null; });
     return bankPromise;
   }
 
@@ -230,7 +303,7 @@ const Trace = (() => {
   }
 
   function referenceInfo() {
-    return { models: loadedBank?.models || [], builtAt: String(loadedBank?.built_at || "").slice(0, 10),
+    return { models: loadedBank?.models || [], builtAt: String(loadedBank?.built_at || "").slice(0, 10), notice: bankNotice(),
       downloadMB: loadedBank?.detector_bytes ? (loadedBank.detector_bytes / 1000000).toFixed(1) : "—",
       families: [...new Set((loadedBank?.models || []).map((model) => model.family_name))] };
   }
@@ -249,37 +322,44 @@ const Trace = (() => {
   }
 
   function remember(payload, baseUrl) {
-    try { sessionStorage.setItem("modeltool-trace-last", JSON.stringify(payload)); } catch (err) { /* 结果只是本页展示，存不下也不影响检测。 */ }
-    if (payload.coverage === "unsupported") return;
+    if (payload.coverage !== "unsupported") {
+      try { saveHistory(payload, baseUrl); }
+      catch (_) { payload.historyUnsaved = true; }
+    }
+    try { sessionStorage.setItem("modeltool-trace-last", JSON.stringify(payload)); }
+    catch (_) { clearResult(); }
+  }
+
+  function saveHistory(payload, baseUrl) {
+    const id = Date.now() + "-" + crypto.randomUUID();
+    const fields = ["engine", "method", "at", "claimed", "known", "baseline_model", "coverage", "reference_only",
+      "prediction", "prediction_name", "probability", "family_prediction_name", "family_probability", "decision",
+      "used_outputs", "target_outputs", "model_count", "built_at", "cached_bank", "source_revision", "reference_model", "split_half_jsd",
+      "unknown_probability", "runner_up_probability"];
+    const pick = (item, keys) => Object.fromEntries(keys
+      .filter((key) => item[key] === null || ["string", "number", "boolean"].includes(typeof item[key]))
+      .map((key) => [key, item[key]]));
+    const result = pick(payload, fields);
+    if (result.method === "api" && baseUrl) {
+      try {
+        const url = new URL(baseUrl);
+        if (["http:", "https:"].includes(url.protocol) && url.host) result.relay_host = url.host;
+      } catch (_) { /* Older or incomplete configurations have no source label. */ }
+    }
+    result.results = payload.results.map((row) => ({
+      ...pick(row, ["model", "display_name", "family", "family_name", "probability", "jsd"]),
+      comparison: pick(row.comparison || {}, ["comparableCellCount"])
+    }));
+    result.diagnostics = (payload.diagnostics || []).map((row) => pick(row, ["index", "parsed_numbers", "accepted"]));
+    if (payload.reference_comparison) {
+      result.reference_comparison = pick(payload.reference_comparison, ["verdict", "meanJsd", "comparableCellCount"]);
+    }
+    if (payload.evidence) result.evidence = pick(payload.evidence, ["reason"]);
+    result.omittedCount = payload.errors?.length || 0;
+    localStorage.setItem(historyPrefix + id, JSON.stringify(result));
     try {
-      const id = Date.now() + "-" + crypto.randomUUID();
-      const fields = ["engine", "method", "at", "claimed", "known", "baseline_model", "coverage", "reference_only",
-        "prediction", "prediction_name", "probability", "family_prediction_name", "family_probability", "decision",
-        "used_outputs", "target_outputs", "model_count", "built_at", "source_revision", "reference_model", "split_half_jsd",
-        "unknown_probability", "runner_up_probability"];
-      const pick = (item, keys) => Object.fromEntries(keys
-        .filter((key) => item[key] === null || ["string", "number", "boolean"].includes(typeof item[key]))
-        .map((key) => [key, item[key]]));
-      const result = pick(payload, fields);
-      if (result.method === "api" && baseUrl) {
-        try {
-          const url = new URL(baseUrl);
-          if (["http:", "https:"].includes(url.protocol) && url.host) result.relay_host = url.host;
-        } catch (_) { /* Older or incomplete configurations have no source label. */ }
-      }
-      result.results = payload.results.map((row) => ({
-        ...pick(row, ["model", "display_name", "family", "family_name", "probability", "jsd"]),
-        comparison: pick(row.comparison || {}, ["comparableCellCount"])
-      }));
-      result.diagnostics = (payload.diagnostics || []).map((row) => pick(row, ["index", "parsed_numbers", "accepted"]));
-      if (payload.reference_comparison) {
-        result.reference_comparison = pick(payload.reference_comparison, ["verdict", "meanJsd", "comparableCellCount"]);
-      }
-      if (payload.evidence) result.evidence = pick(payload.evidence, ["reason"]);
-      result.omittedCount = payload.errors?.length || 0;
-      localStorage.setItem(historyPrefix + id, JSON.stringify(result));
       historyIds().slice(historyLimit).forEach((oldId) => localStorage.removeItem(historyPrefix + oldId));
-    } catch (_) { /* Browser storage may be blocked or full. Keep the live result available. */ }
+    } catch (_) { /* The new record was saved even if trimming old records failed. */ }
   }
 
   function historyIds() {
@@ -307,7 +387,9 @@ const Trace = (() => {
   function resultHtml(payload, { history = false } = {}) {
     if (!payload || !payload.results) return "";
     const buttons = payload.prediction && typeof Poster !== "undefined" ? Poster.buttons() : "";
-    if (payload.engine === "one-token" || payload.coverage === "unsupported") return TokenTrace.resultHtml(payload, UI.esc, buttons);
+    const warning = payload.historyUnsaved && !history && !payload.shared
+      ? '<p class="panel trace-note mt16" role="alert"><strong>本次结果未写入历史记录。</strong>浏览器存储空间不足或写入受限，请在离开前下载海报或截图保存。</p>' : "";
+    if (payload.engine === "one-token" || payload.coverage === "unsupported") return warning + TokenTrace.resultHtml(payload, UI.esc, buttons);
     const known = payload.known === true;
     const identity = ReportQuality.fingerprint(payload);
     const headline = identity.label;
@@ -328,11 +410,12 @@ const Trace = (() => {
     const limit = known
       ? "概率是指纹库候选之间的相对结果，不代表身份认证的准确率。"
       : "没有提供模型 ID，或该 ID 不在库中。下面只列出库内最接近的候选，不能单独作为模型被替换的证据。";
-    return `
+    return warning + `
       <article class="panel mt16">
         <div class="panel-hd trace-result-head"><h3>${UI.icon("target")} 指纹对比结果</h3>${buttons}<span>${payload.method === "manual" ? "手动粘贴回答" : payload.shared ? "分享摘要" : "API 自动检测"}</span></div>
         ${buttons && !payload.shared ? '<p class="trace-share-info">生成海报或短链时，本站保存包含模型 ID、时间和前五名候选的检测摘要，持链接者可在短链生成后一年（365 天）内查看。</p>' : ""}
         ${payload.shared ? `<p class="trace-note">这是一份分享结果。链接和海报里没有密钥，也没有原始回答，候选只保留前几名。</p>` : ""}
+        ${payload.cached_bank ? `<p class="trace-note">本次使用已校验的本地指纹库（${UI.esc(payload.built_at)}），未能确认是否为最新版。</p>` : ""}
         <div class="trace-summary">
           <div class="trace-identity-${identity.status} ${ReportQuality.identityColor(identity)}"><span>判断</span><strong>${UI.esc(headline)}</strong></div>
           <div><span>${payload.decision === "reject" ? "未匹配 · 仅列最近候选" : "最接近的模型"}</span><strong>${UI.esc(payload.prediction_name)} · ${percent(payload.probability)}</strong></div>
@@ -359,7 +442,7 @@ const Trace = (() => {
   async function run(modelId, onProgress) {
     const cfg = Store.api();
     const claimed = (cfg.modelOverride || modelId || "").trim();
-    const bank = await loadBank();
+    const bank = await loadBank(true);
     if (isTokenReference(claimed)) {
       const payload = await TokenTrace.run(claimed, cfg, onProgress);
       remember(payload, cfg.baseUrl);
@@ -371,7 +454,8 @@ const Trace = (() => {
       remember(payload);
       return payload;
     }
-    await loadDetector(bank);
+    // Keep this pair together even if a newer version arrives during API calls.
+    const detector = await loadDetector(bank);
     const challenges = generateChallenges(6);
     const outputs = [];
     const attempts = [];
@@ -407,7 +491,7 @@ const Trace = (() => {
       if (onProgress) onProgress({ index, total: challenges.length, valid: outputs.length, target, state: "已收到" });
     }
     if (!outputs.length) throw new Error(errors[0] || "没有获得可分析的数字序列");
-    const payload = await makePayload(outputs, bank, claimed, "api");
+    const payload = await makePayload(outputs, bank, claimed, "api", detector);
     payload.errors = errors;
     payload.diagnostics = attempts;
     remember(payload, cfg.baseUrl);

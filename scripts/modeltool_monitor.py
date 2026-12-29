@@ -114,7 +114,7 @@ def resources(state, now):
     check(state, now, "数据盘空间不足", f"仅剩 {free:.2f} GiB" if free < 3 else "")
 
 
-def database(state, now):
+def database(state, now, monitor_worker=True):
     url = (DATA / "operations.sqlite3").as_uri() + "?mode=ro"
     with closing(sqlite3.connect(url, uri=True, timeout=2)) as db:
         row = db.execute("SELECT data FROM entities WHERE kind='mail_settings' AND id='smtp'").fetchone()
@@ -122,6 +122,9 @@ def database(state, now):
         # Keep the last encrypted settings for alerts when SQLite is unavailable.
         state["mail"] = {k: cfg[k] for k in ("enabled", "host", "port", "security", "username",
                          "from_email", "notify_email", "password_cipher") if k in cfg}
+        if not monitor_worker:
+            state.get("issues", {}).pop("Worker 心跳异常", None)
+            return
         beat = db.execute("SELECT heartbeat FROM worker WHERE id=1").fetchone()
     age = int(now - beat[0]) if beat else None
     check(state, now, "Worker 心跳异常", "未记录心跳" if age is None else
@@ -130,8 +133,18 @@ def database(state, now):
 
 def unit_status():
     return subprocess.check_output(["systemctl", "show", *UNITS, "-p", "Id", "-p", "ActiveState",
-                                    "-p", "SubState", "-p", "ExecMainStartTimestampMonotonic"],
+                                    "-p", "SubState", "-p", "UnitFileState", "-p", "ExecMainStartTimestampMonotonic"],
                                    timeout=4, text=True)
+
+
+def worker_required(raw):
+    # During migration only the web host may be active. Fail closed on unknown status.
+    if os.getenv("MODELTOOL_MONITOR_WORKER") == "auto":
+        for block in raw.strip().split("\n\n"):
+            fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+            if fields.get("Id") == "modeltool-worker.service":
+                return not (fields.get("UnitFileState") == "disabled" and fields.get("ActiveState") == "inactive")
+    return True
 
 
 def services(state, now, raw):
@@ -148,6 +161,8 @@ def services(state, now, raw):
             if started and starts.get(key, started) != started and key in UNITS:
                 record(state, now, "提醒", f"{UNITS[key]} 服务已重新启动（包括发布或手动重启），当前运行中。")
             starts[key] = started
+    if not worker_required(raw):
+        active.add("modeltool-worker.service")
     missing = "、".join(label for unit, label in UNITS.items() if unit not in active)
     check(state, now, "服务未运行", missing)
 
@@ -172,7 +187,7 @@ def collect(state, now, units):
         results = dict(zip(PAGES, pool.map(probe, PAGES)))
     failures = "，".join(f"{PAGES[p]} {err}" for p, err in results.items() if err)
     check(state, now, "网站访问异常", failures)
-    for name, fn in (("数据库", database), ("系统资源", resources),
+    for name, fn in (("数据库", lambda s, t: database(s, t, worker_required(units))), ("系统资源", resources),
                      ("服务状态", lambda s, t: services(s, t, units)), ("内核日志", kernel)):
         try:
             fn(state, now)

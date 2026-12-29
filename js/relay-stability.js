@@ -142,7 +142,15 @@ const RelayStability = {
       event.preventDefault();
       const form = new FormData(event.target), query = new URLSearchParams({ view: 'stability' });
       for (const key of ['model', 'test', 'q', 'sort', 'focus']) if (form.get(key)) query.set(key, form.get(key));
+      const previous = new URLSearchParams(location.search);
       history.replaceState(null, '', `relays.html?${query}`);
+      const data = RelayStability.data;
+      if (data && !RelayStability.controller &&
+          (query.get('model') || '') === (data.selected_model || previous.get('model') || '') &&
+          (query.get('test') || '') === (data.selected_test || previous.get('test') || '')) {
+        RelayStability.paint(root, data, query);
+        return;
+      }
       RelayStability.load(root, query);
     });
     root.addEventListener('change', (event) => {
@@ -172,12 +180,28 @@ const RelayStability = {
     });
     window.addEventListener('resize', () => RelayStability.closePickers(root));
     window.addEventListener('scroll', () => RelayStability.closePickers(root));
-    await RelayStability.load(root, new URLSearchParams(location.search));
+    const query = new URLSearchParams(location.search);
+    const initial = document.getElementById('stability-data');
+    if (initial) {
+      initial.remove();
+      try {
+        RelayStability.paint(root, JSON.parse(initial.textContent), query);
+        return;
+      } catch (_) { /* Fall back to the live endpoint if the preview is missing data. */ }
+    }
+    await RelayStability.load(root, query);
+  },
+  paint(root, data, query) {
+    if (!Array.isArray(data.stations) || !Array.isArray(data.models) || !Array.isArray(data.tests) || !data.thresholds) throw new Error('Invalid data');
+    const html = RelayStability.render(data, query);
+    const picker = RelayStability.focusPicker;
+    RelayStability.focusPicker = null;
+    RelayStability.data = data;
+    root.innerHTML = html;
+    if (['model', 'test', 'sort'].includes(picker)) root.querySelector('[name="' + picker + '"]')?.closest('[data-stability-picker]')?.querySelector('[role="combobox"]')?.focus();
   },
   async load(root, query) {
     if (root.querySelectorAll) RelayStability.closePickers(root);
-    const focusPicker = RelayStability.focusPicker;
-    RelayStability.focusPicker = null;
     RelayStability.controller?.abort();
     const controller = new AbortController();
     RelayStability.controller = controller;
@@ -190,16 +214,19 @@ const RelayStability = {
       const response = await fetch('/api/public/stability?' + params, { signal: controller.signal, cache: 'no-store' });
       if (!response.ok) throw new Error('Unavailable');
       const data = await response.json();
-      if (!Array.isArray(data.stations) || !Array.isArray(data.models) || !Array.isArray(data.tests) || !data.thresholds) throw new Error('Invalid data');
       if (RelayStability.controller !== controller || !root.isConnected) return;
-      RelayStability.data = data;
-      root.innerHTML = RelayStability.render(data, query);
-      if (['model', 'test', 'sort'].includes(focusPicker)) root.querySelector('[name="' + focusPicker + '"]').closest('[data-stability-picker]').querySelector('[role="combobox"]').focus();
+      RelayStability.paint(root, data, query);
     } catch (_) {
       if (RelayStability.controller !== controller || !root.isConnected) return;
       RelayStability.data = null;
       root.innerHTML = '<div class="panel stability-loading" role="status"><h2>稳定性数据暂时无法加载</h2><p>当前无法确认检测情况，请稍后重试。</p><button class="btn btn-primary" type="button" data-stability-retry>重新加载</button></div>';
-    } finally { clearTimeout(timer); if (RelayStability.controller === controller) root.removeAttribute('aria-busy'); }
+    } finally {
+      clearTimeout(timer);
+      if (RelayStability.controller === controller) {
+        RelayStability.controller = null;
+        root.removeAttribute('aria-busy');
+      }
+    }
   },
   duration(ms) {
     if (ms == null || !Number.isFinite(ms)) return '暂无';

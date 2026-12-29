@@ -45,14 +45,66 @@
   <meta name="twitter:image" content="https://www.modeltool.cn/assets/og-cover.png">
   <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://www.modeltool.cn/trace.html#webpage","url":"https://www.modeltool.cn/trace.html","name":"模型指纹检测 - 自动或手动检测，免填密钥也能测 | 大模型降智检测","description":"GPT、Claude 使用 ModelTrace 数字指纹，其他已覆盖版本支持单词分布参考比对；没有对应基准时不作模型身份判定。","inLanguage":"zh-CN","isPartOf":{"@id":"https://www.modeltool.cn/#website"},"about":{"@id":"https://www.modeltool.cn/#org"},"primaryImageOfPage":{"@type":"ImageObject","url":"https://www.modeltool.cn/assets/og-cover.png"},"breadcrumb":{"@id":"https://www.modeltool.cn/trace.html#breadcrumb"}},{"@type":"BreadcrumbList","@id":"https://www.modeltool.cn/trace.html#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://www.modeltool.cn/index.html"},{"@type":"ListItem","position":2,"name":"指纹检测","item":"https://www.modeltool.cn/trace.html"}]}]}</script>
   <link rel="stylesheet" href="css/style.css?v=quiz-063911">
-  <link rel="stylesheet" href="css/trace-bank.css?v=20261221-recent">
+  <link rel="stylesheet" href="css/trace-bank.css?v=trace-loading-1">
   <link rel="stylesheet" href="css/trace-history.css?v=20261217-all">
   <link rel="stylesheet" href="css/trace-share.css?v=20261220-sharing">
   <link rel="stylesheet" href="css/announcements.css?v=20261217-all">
   <link rel="stylesheet" href="css/ads.css?v=20261217-all">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <div id="trace-loading" hidden>
+      <header class="topbar">
+        <div class="container topbar-inner">
+          <a class="brand" href="index.html"><img class="logo" src="assets/favicon-32.png" width="32" height="32" alt=""><span>大模型降智检测</span></a>
+          <nav class="nav" aria-label="快捷导航">
+            <a href="index.html">首页</a><a href="detect.html">模型检测页</a><a href="trace.html" class="active" aria-current="page">指纹检测</a>
+            <a href="claude.html">Claude 检测</a><a href="relays.html">中转日报</a>
+            <a href="basic.html">基础测试页</a><a href="candy.html">糖果测试页</a><a href="pelican.html">鹈鹕骑车测试页</a>
+            <a href="works.html">HTML鹈鹕作品</a><a href="prompts.html">提示词库</a>
+          </nav>
+          <i class="trace-placeholder trace-account" aria-hidden="true"></i>
+        </div>
+      </header>
+      <div class="container trace-loading-body">
+        <div class="page-head">
+          <div class="crumb"><a href="index.html">首页</a> / 指纹检测</div>
+          <div class="trace-loading-title">模型指纹检测</div>
+          <i class="trace-placeholder trace-intro" aria-hidden="true"></i>
+        </div>
+        <div class="trace-method-heading">
+          <strong>检测方式</strong>
+          <a class="btn btn-ghost btn-sm" href="trace-history.html">历史检测记录</a>
+        </div>
+        <div class="trace-modes" aria-hidden="true">
+          <div><strong>API 自动检测</strong><i class="trace-placeholder"></i></div>
+          <div><strong>手动检测 · 免填密钥</strong><i class="trace-placeholder"></i></div>
+        </div>
+        <div class="panel trace-loading-form">
+          <div id="trace-loading-status" role="status" aria-live="polite">正在加载参考模型…</div>
+          <button type="button" class="btn btn-primary" hidden onclick="location.reload()">重新加载</button>
+          <div class="trace-loading-fields" aria-hidden="true">
+            <i class="trace-placeholder"></i><i class="trace-placeholder"></i>
+          </div>
+          <div class="trace-loading-notes" aria-hidden="true">
+            <i class="trace-placeholder"></i><i class="trace-placeholder"></i><i class="trace-placeholder"></i>
+          </div>
+        </div>
+        <div class="panel trace-loading-bank" aria-hidden="true"><i class="trace-placeholder"></i></div>
+      </div>
+    </div>
+    <script>
+      function traceLoadFailed() {
+        const shell = document.getElementById("trace-loading");
+        if (!shell) return;
+        shell.classList.add("trace-load-error");
+        shell.querySelector('[role="status"]').textContent = "检测面板加载失败，请检查网络后重试。";
+        shell.querySelector("button").hidden = false;
+      }
+      document.getElementById("trace-loading").hidden = false;
+      const traceLoadTimer = setTimeout(traceLoadFailed, 20000);
+    </script>
+  </div>
   <section class="page-seo" aria-label="页面说明">
   <div class="container">
   <h1 class="seo-only-h1">模型指纹检测</h1>
@@ -121,25 +173,29 @@
   <script src="js/report-quality.js?v=20261217-all"></script>
   <script src="js/data.js?v=20261217-all"></script>
   <script src="js/engine.js?v=quiz-063911"></script>
-  <script src="js/store.js?v=quiz-063911"></script>
+  <script src="js/store.js?v=task-storage-3"></script>
   <script src="js/ui.js?v=quiz-063911"></script>
   <script src="js/vendor/modeltrace-core.js?v=20261217-all"></script>
   <script src="js/vendor/lm-fingerprint-core.js?v=20261219-rerank2"></script>
   <script src="js/vendor/token-fingerprint-core.js?v=20261217-all"></script>
   <script src="js/token-trace.js?v=quiz-063911"></script>
-  <script src="js/trace.js?v=quiz-063911"></script>
+  <script src="js/trace-cache.js?v=2"></script>
+  <script src="js/trace.js?v=trace-cache-2"></script>
   <script src="js/qr.js?v=20261217-all"></script>
   <script src="js/share-stats.js?v=20261220-stats"></script>
   <script src="js/poster.js?v=quiz-063911"></script>
   <script src="js/announcements.js?v=20261217-all"></script>
-  <script src="js/public-data.js?v=20261217-all"></script>
+  <script src="js/public-data.js?v=public-feed-2"></script>
   <link rel="stylesheet" href="css/fingerprint-report.css?v=20261217-all">
   <script src="js/site-report.js?v=20261217-all"></script>
   <script src="js/ad-analytics.js?v=20261217-all"></script>
   <script src="js/ads.js?v=20261217-all"></script>
   <script src="js/test-usage.js?v=20261217-all"></script>
   <script src="js/trace-share.js?v=20261220-stats"></script>
-  <script src="js/pages.js?v=quiz-063911"></script>
-  <script>App.start("trace");</script>
+  <script src="js/pages.js?v=trace-cache-2"></script>
+  <script>
+    Promise.resolve().then(() => App.start("trace")).catch(traceLoadFailed)
+      .finally(() => clearTimeout(traceLoadTimer));
+  </script>
 </body>
 </html>

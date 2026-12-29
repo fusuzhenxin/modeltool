@@ -11,7 +11,7 @@ const turn = () => new Promise(setImmediate);
 
 function client({ manualContent = false } = {}) {
   let resolve, resolveContent;
-  const writes = [], mounted = [];
+  const writes = [], mounted = [], requests = [];
   const overview = { innerHTML: "loading" }, notices = {};
   const element = { set innerHTML(value) { writes.push(value); } };
   const ctx = vm.createContext({
@@ -21,9 +21,14 @@ function client({ manualContent = false } = {}) {
       querySelector: (selector) => selector.includes("modeltool-backend") ? {} : null,
       getElementById: (id) => ({ app: element, "home-public-overview": overview, "public-notices": notices })[id] || null
     },
-    URLSearchParams, fetch: (url) => url.includes("content_only=true")
-      ? manualContent ? new Promise(done => { resolveContent = done; }) : Promise.resolve({ ok: true, json: async () => ({ mode: "live", ads: [], announcements: [] }) })
-      : new Promise((done) => { resolve = done; }),
+    location: { search: "" }, URLSearchParams,
+    fetch: (url) => {
+      requests.push(url);
+      if (url.includes("content_only=true")) return manualContent
+        ? new Promise(done => { resolveContent = done; })
+        : Promise.resolve({ ok: true, json: async () => ({ mode: "live", ads: [], announcements: [] }) });
+      return new Promise((done) => { resolve = done; });
+    },
     AbortController, setTimeout: () => 1, clearTimeout() {}, clearInterval() {}, applyHead() {}
   });
   vm.runInContext(publicSource, ctx);
@@ -36,10 +41,57 @@ function client({ manualContent = false } = {}) {
     mount: Object.fromEntries(["home", "setup", "relays"].map((page) => [page, () => mounted.push(page)]))
   });
   ctx.RelayDirectory = { overview: () => "real public overview" };
-  return { ctx, writes, mounted, overview, notices,
+  return { ctx, writes, mounted, overview, notices, requests,
     finishContent: response => resolveContent(response || { ok: true, json: async () => ({ mode: "live", ads: [], announcements: [] }) }),
-    finish: (response) => resolve(response || { status: 200, ok: true, json: async () => ({ mode: "live", reports: [], stations: [] }) }) };
+    finish: (response) => resolve(response || { status: 200, ok: true, json: async () => ({ mode: "live", reports: [], stations: [], days: {}, groups: [], page_size: 6, counts: {}, latest: [] }) }) };
 }
+
+test("独立工具和静态案例只加载公告广告，指纹检测仍加载指纹库", async () => {
+  for (const page of ["trace", "traceHistory", "detect", "relay", "basic", "pelican", "candy", "setup",
+    "run", "result", "works", "work", "status", "claude", "prompts", "guide", "compare", "cooperate",
+    "records", "tasks", "points", "lottery", "login", "relayApply", "proposals", "examples", "newTool"]) {
+    const c = client();
+    c.ctx.location.search = page === "examples" ? "?id=claude-opus-5" : "?id=local";
+    vm.runInContext("Pages", c.ctx)[page] = () => page;
+    let bankLoads = 0;
+    c.ctx.Trace = { loadBank: async () => { bankLoads++; } };
+    const ready = vm.runInContext(`App.start("${page}")`, c.ctx);
+    await turn();
+    assert.deepEqual(c.requests, ["/api/public/bootstrap?content_only=true"], page);
+    await ready;
+    assert.equal(bankLoads, page === "trace" ? 1 : 0);
+    assert.deepEqual(c.writes, [page]);
+  }
+});
+
+test("首页、日报、单条报告和统计页按用途选择请求", async () => {
+  for (const [page, search, expected] of [
+    ["home", "", "home-overview"],
+    ["relays", "?station=a.test&page=2", "daily-reports?station=a.test&page=2"],
+    ["relays", "?id=one", "bootstrap?reports_only=true&report_id=one"],
+    ["relays", "?view=stability", null],
+    ["relays", "?view=artworks", "artworks"],
+    ["relays", "?view=artworks&q=abc&mode=svg&page=2", "artworks?mode=svg&q=abc&page=2"],
+    ["stations", "", "station-directory"],
+    ["stations", "?page=2&date=2026-12-10&q=a&category=warn", "station-directory?date=2026-12-10&category=warn&q=a&page=2"],
+    ["examples", "", "example-reports"]
+  ]) {
+    const c = client();
+    c.ctx.location.search = search;
+    vm.runInContext("Pages", c.ctx)[page] = () => page;
+    const ready = vm.runInContext(`App.start("${page}")`, c.ctx);
+    await turn();
+    const urls = ["/api/public/bootstrap?content_only=true"];
+    if (expected) urls.push("/api/public/" + expected);
+    assert.deepEqual(c.requests, urls, page + search);
+    if (expected?.startsWith("artworks")) c.finish({ ok: true, json: async () =>
+      ({ reports: [], stations: [], page: 1, pages: 1, total: 0, page_size: 8 }) });
+    else if (expected) c.finish();
+    await ready;
+    assert.equal(c.writes.at(-1), page);
+    assert.equal(vm.runInContext("PublicData.failed", c.ctx), false);
+  }
+});
 
 test("前台启动后所有模型默认不发送输出上限，不增加个人配置入口", async () => {
   const c = client();
@@ -63,7 +115,6 @@ test("前台启动后所有模型默认不发送输出上限，不增加个人�
   assert.equal(sent.length, 4);
   assert.ok(sent.every(payload => !("max_tokens" in payload) && !("max_completion_tokens" in payload)));
   assert.doesNotMatch(pages, /api-output-limit/);
-  c.finish();
   await ready;
 });
 
@@ -98,12 +149,12 @@ test("慢接口未返回时首页与状态组件已经挂载，数据返回仅�
 });
 
 test("表单先可操作，后台返回不会重建表单或重复挂载", async () => {
-  const c = client();
+  const c = client({ manualContent: true });
   const startup = vm.runInContext('App.start("setup")', c.ctx);
   await turn();
   assert.deepEqual(c.writes, ["editable form"]);
   assert.deepEqual(c.mounted, ["setup"]);
-  c.finish(); await startup;
+  c.finishContent(); await startup;
   assert.deepEqual(c.writes, ["editable form"]);
   assert.deepEqual(c.mounted, ["setup"]);
 });
@@ -160,17 +211,17 @@ test("广告先于慢报告显示，报告完成不会清空或重新挂载广�
   assert.equal(c.overview.innerHTML, "real public overview");
 });
 
-test("报告故障不阻止广告和公告独立显示，表单不重建", async () => {
+test("首页统计故障不阻止广告和公告独立显示，页面不重建", async () => {
   const c = client({ manualContent: true });
   const ads = [];
   c.ctx.Ads = { mount: () => ads.push(vm.runInContext("PublicData.ads.length", c.ctx)) };
-  const startup = vm.runInContext('App.start("setup")', c.ctx);
+  const startup = vm.runInContext('App.start("home")', c.ctx);
   await turn();
   c.finish({ status: 503, ok: false });
   await turn();
   c.finishContent({ ok: true, json: async () => ({ mode: "live", ads: [{ placement: "hero" }], announcements: [] }) });
   await startup;
-  assert.deepEqual(c.writes, ["editable form"]);
+  assert.deepEqual(c.writes, ["homepage:loading"]);
   assert.deepEqual(ads, [0, 1]);
   assert.equal(vm.runInContext("PublicData.contentReady && PublicData.failed", c.ctx), true);
 });

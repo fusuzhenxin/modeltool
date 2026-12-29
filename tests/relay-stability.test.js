@@ -208,6 +208,7 @@ test('较旧请求不能覆盖较新筛选结果', async () => {
   const second = c.load(r, new URLSearchParams('model=new'));
   pending[1]({ ok: true, json: async () => data([row('新站')]) });
   await second;
+  assert.equal(c.controller, null);
   pending[0]({ ok: true, json: async () => data([row('旧站')]) });
   await first;
   assert.ok(r.innerHTML.includes('新站')); assert.ok(!r.innerHTML.includes('旧站'));

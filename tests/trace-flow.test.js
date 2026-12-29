@@ -12,7 +12,7 @@ function client(fixedChallenges) {
   const storage = new Map();
   const requests = [];
   const context = vm.createContext({
-    crypto: webcrypto, Uint32Array, URLSearchParams, URL, TextDecoder, TextEncoder,
+    crypto: webcrypto, Uint32Array, URLSearchParams, URL, TextDecoder, TextEncoder, setTimeout, clearTimeout,
     sessionStorage: {
       getItem: (key) => storage.get(key) || null,
       setItem: (key, value) => storage.set(key, value),
@@ -34,20 +34,162 @@ function client(fixedChallenges) {
     Store: { api: () => ({ baseUrl: "https://example.invalid/v1", apiKey: "test-only", modelOverride: "" }) },
     UI: { diffLabel: (value) => value, esc: (text) => String(text ?? "").replace(/[&<>"']/g, (value) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[value])), icon: () => "" }
   });
-  for (const file of ["report-quality", "data", "engine", "vendor/modeltrace-core", "vendor/lm-fingerprint-core", "vendor/token-fingerprint-core", "token-trace", "trace", "poster"]) {
+  for (const file of ["report-quality", "data", "engine", "vendor/modeltrace-core", "vendor/lm-fingerprint-core", "vendor/token-fingerprint-core", "token-trace", "trace-cache", "trace", "poster"]) {
     vm.runInContext(fs.readFileSync(path.join(root, "js/" + file + ".js"), "utf8"), context, { filename: file + ".js" });
   }
   if (fixedChallenges) {
     context.fixedChallenges = fixedChallenges;
     vm.runInContext("LMFingerprintCore = { ...LMFingerprintCore, generateChallenges: count => fixedChallenges.slice(0, count) }", context);
   }
-  return { ...vm.runInContext("({ Trace, Api, Poster })", context), requests, storage };
+  return { ...vm.runInContext("({ Trace, TraceCache, Api, Poster })", context), context, requests, storage };
 }
 
 // 人工构造的数字仅用于验证流程，不作为模型实测或公开案例。
 function answer(seed = 0) {
   return Array.from({ length: 330 }, (_, index) => ((index * 73 + seed * 41) % 355) + 1).join(", ");
 }
+
+test("历史空间不足时保留指纹结果、明确提醒，恢复存储后正常写入", async () => {
+  const c = client(Array.from({ length: 6 }, () => ({ prompt: "fixed", expected_count: 330 })));
+  c.context.localStorage = { setItem() { throw new Error("QuotaExceededError"); } };
+  Object.assign(c.Trace.manual(), { claimed: bank.models[0].id, answers: Array(3).fill(answer(1)) });
+  const result = await c.Trace.analyzeManual();
+  assert.ok(result.prediction);
+  assert.match(c.Trace.resultHtml(c.Trace.remembered()), /未写入历史记录/);
+  c.context.localStorage = { setItem(k, v) { this[k] = v; }, getItem(k) { return this[k]; } };
+  c.Api.complete = async () => answer(1);
+  const next = await c.Trace.run(bank.models[0].id);
+  assert.doesNotMatch(c.Trace.resultHtml(next), /未写入历史记录/);
+  assert.equal(c.Trace.historyRecords().length, 1);
+});
+
+test("刷新后复用已校验的检测器，缓存损坏自动恢复，并发分析只下载一次", async () => {
+  const files = new Map();
+  function open() {
+    const c = client(Array.from({ length: 6 }, (_, i) => ({ prompt: "fixed-" + i, expected_count: 330 })));
+    Object.assign(c.TraceCache, {
+      read: key => files.get(key), remove: key => files.delete(key),
+      replace: (key, data) => files.set(key, data)
+    });
+    c.Api.complete = async () => answer(1);
+    Object.assign(c.Trace.manual(), { claimed: bank.models[0].id, answers: Array(3).fill(answer(1)) });
+    c.downloads = () => c.requests.filter(url => url.startsWith(bank.detector_file)).length;
+    return c;
+  }
+  const first = open();
+  const [manual, api] = await Promise.all([first.Trace.analyzeManual(), first.Trace.run(bank.models[0].id)]);
+  assert.equal(first.downloads(), 1);
+  assert.equal(manual.prediction, api.prediction);
+  assert.equal(files.get(bank.detector_sha256).byteLength, bank.detector_bytes);
+  const next = open();
+  await next.Trace.run(bank.models[0].id);
+  assert.equal(next.downloads(), 0);
+  files.get(bank.detector_sha256)[0] ^= 1;
+  const damaged = open();
+  const repaired = await damaged.Trace.analyzeManual();
+  assert.equal(damaged.downloads(), 1);
+  assert.equal(repaired.prediction, manual.prediction);
+});
+
+test("版本清单重试成功直接使用在线版本，不重复请求模型", async () => {
+  const c = client();
+  const normal = c.context.fetch;
+  let checks = 0, calls = 0;
+  c.context.fetch = async url => {
+    if (url.includes("bank.json") && ++checks === 1) return { ok: false, status: 503 };
+    return normal(url);
+  };
+  c.Api.complete = async () => { calls++; return answer(); };
+  const result = await c.Trace.run(bank.models[0].id);
+  assert.equal(checks, 2);
+  assert.equal(calls, 3);
+  assert.equal(result.cached_bank, false);
+  assert.equal(c.Trace.referenceInfo().notice, "");
+});
+
+test("断网后刷新，手动与 API 复用完整缓存，恢复联网自动取消版本提示", async () => {
+  const first = client();
+  const files = new Map();
+  first.TraceCache.replace = (key, data, meta) => {
+    files.set(key, data);
+    files.set("bank", meta);
+  };
+  first.Trace.manual().answers = [answer(1), answer(2), answer(3)];
+  const expected = await first.Trace.analyzeManual();
+  const c = client();
+  const normal = c.context.fetch;
+  let checks = 0;
+  c.TraceCache.read = key => files.get(key);
+  c.context.fetch = async url => { checks++; throw new Error("offline"); };
+  await c.Trace.loadBank();
+  assert.equal(checks, 2);
+  assert.match(c.Trace.referenceInfo().notice, /已校验/);
+  c.Trace.manual().answers = first.Trace.manual().answers;
+  c.Api.complete = async () => answer(1);
+  const [manual, api] = await Promise.all([c.Trace.analyzeManual(), c.Trace.run(bank.models[0].id)]);
+  assert.equal(checks, 4);
+  assert.equal(manual.prediction, expected.prediction);
+  for (const result of [manual, api]) {
+    assert.equal(result.cached_bank, true);
+    assert.match(c.Trace.resultHtml(result), /本次使用已校验的本地指纹库/);
+    assert.equal(result.built_at, bank.built_at.slice(0, 10));
+  }
+  c.context.fetch = normal;
+  assert.equal((await c.Trace.analyzeManual()).cached_bank, false);
+  assert.equal(c.Trace.referenceInfo().notice, "");
+});
+
+test("没有缓存、缓存损坏或型号不匹配时拒绝离线检测，不请求模型", async () => {
+  const c = client();
+  let calls = 0;
+  c.Api.complete = async () => { calls++; return answer(); };
+  c.context.fetch = async () => { throw new Error("timeout"); };
+  const run = () => c.Trace.run(bank.models[0].id);
+  await assert.rejects(run(), /暂无可用缓存/);
+  c.TraceCache.read = key => key === "bank" ? bank : new Uint8Array([1, 2, 3]);
+  await assert.rejects(run(), /没有完整/);
+  c.TraceCache.read = key => key === "bank" ? { ...bank, models: bank.models.slice(1) }
+    : fs.readFileSync(path.join(root, bank.detector_file));
+  await assert.rejects(run(), /版本不一致/);
+  assert.equal(calls, 0);
+});
+
+test("更新失败保留旧文件，成功后新检测切换版本，进行中的 API 仍使用原版本", async () => {
+  const c = client();
+  const previous = JSON.parse(fs.readFileSync(path.join(root, "vendor/lm-detector/previous-bank-b02a3f0ab6df.json")));
+  let active = previous, stored, offline = false;
+  const normal = c.context.fetch;
+  c.context.fetch = async (url, opts) => {
+    if (url.startsWith("data/lm-fingerprint-bank.json")) {
+      assert.equal(opts.cache, "no-store");
+      return { ok: true, json: async () => active };
+    }
+    if (url.endsWith(previous.detector_sha256.slice(0, 12))) {
+      return { ok: true, arrayBuffer: async () => fs.readFileSync(path.join(root, "vendor/lm-detector/previous-detector-b02a3f0ab6df.bin")) };
+    }
+    if (offline) throw new Error("offline");
+    return normal(url);
+  };
+  c.TraceCache.replace = key => { stored = key; };
+  let resume, started;
+  const wait = new Promise(resolve => { resume = resolve; });
+  const pending = new Promise(resolve => { started = resolve; });
+  c.Api.complete = async () => { started(); await wait; return answer(1); };
+  const running = c.Trace.run(previous.models[0].id);
+  await Promise.race([pending, running]);
+  assert.equal(stored, previous.detector_sha256);
+  active = bank;
+  offline = true;
+  Object.assign(c.Trace.manual(), { answers: Array(3).fill(answer(1)) });
+  await assert.rejects(c.Trace.analyzeManual(), /下载失败/);
+  assert.equal(stored, previous.detector_sha256);
+  offline = false;
+  const updated = await c.Trace.analyzeManual();
+  assert.equal(updated.model_count, bank.models.length);
+  assert.equal(stored, bank.detector_sha256);
+  resume();
+  assert.equal((await running).model_count, previous.models.length);
+});
 
 test("保留原有型号与顺序、GPT 高推理档样本和 Helium 独立路由", async () => {
   const { Trace, Api } = client();
@@ -148,7 +290,9 @@ test("手动三题复用原分析算法，只读取指纹库并保存摘要", as
   assert.equal(result.method, "manual");
   assert.equal(result.known, true);
   assert.equal(result.model_count, bank.models.length);
-  assert.deepEqual(requests.map(url => url.split("?")[0]), ["data/lm-fingerprint-bank.json", bank.detector_file]);
+  assert.deepEqual(requests.map(url => url.split("?")[0]), [
+    "data/lm-fingerprint-bank.json", bank.detector_file, "data/lm-fingerprint-bank.json"
+  ]);
   assert.ok(requests[1].endsWith(bank.detector_sha256.slice(0, 12)));
   const saved = [...storage.values()].join("");
   assert.ok(!saved.includes(draft.answers[0]), "原始回答不得写入会话存储");

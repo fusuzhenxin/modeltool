@@ -36,7 +36,9 @@ def active(row):
 
 
 def create_app(data_dir=None, *, member_mail_sender=None):
+    from .stability import ObservationCache
     db = Database(data_dir)
+    observations = ObservationCache()
     @asynccontextmanager
     async def lifespan(app):
         from .proxy import peak_history
@@ -78,6 +80,8 @@ def create_app(data_dir=None, *, member_mail_sender=None):
                 body.append(chunk)
             request._body = b"".join(body)
         response = await call_next(request)
+        if request.url.path.startswith("/api/admin/") and request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400:
+            observations.clear()
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer" if request.url.path.startswith("/api/member/oauth/") else "same-origin"
         response.headers["X-Frame-Options"] = "DENY" if request.url.path.startswith(("/admin", "/sponsor")) else "SAMEORIGIN"
@@ -404,11 +408,12 @@ def create_app(data_dir=None, *, member_mail_sender=None):
 
     @app.get("/api/admin/reports")
     def reports(page: int | None = Query(None, ge=1), page_size: int = Query(20, ge=1, le=200),
+                model: str = Query("", max_length=256), kind: str = Query("", max_length=64),
                 status: str = Query("", max_length=20), q: str = Query("", max_length=200), user=Depends(session)):
         if page is not None:
             if status and status not in ("draft", "published", "rejected"):
                 raise HTTPException(422, "无效的报告状态")
-            return db.report_summary_page(page, page_size, status, q)
+            return db.report_summary_page(page, page_size, status, q, model, kind)
         return [{k: v for k, v in r.items() if k != "result"} | {"model": r["result"]["model"], "time": r["result"]["time"], "level": r["result"]["level"], "score": r["result"].get("score"), "ability": r["result"].get("ability"), "identity": r["result"].get("identity"), "test_name": r["result"].get("test_name"), "kind": r["result"].get("kind"), "artwork": {k: v for k, v in r["result"].get("artwork", {}).items() if k != "html"}} for r in db.report_rows(summary=True)]
 
     def artwork_response(key, public=False):
@@ -672,23 +677,40 @@ def create_app(data_dir=None, *, member_mail_sender=None):
         from .public_report_feed import home_overview
         return home_overview(db, day())
 
+    @app.get("/api/public/example-reports")
+    def public_examples():
+        from .public_report_feed import FIELDS, report_rows, visible_stations
+        stations = visible_stations(db)
+        with db.connect() as con:
+            reports = list(report_rows(con, stations, limit=3, fields=FIELDS + ("summary",)))
+        return {"reports": reports}
+
+    @app.get("/api/public/artworks")
+    def public_artworks(request: Request):
+        from .public_report_feed import artwork_page, visible_stations
+        return artwork_page(db, visible_stations(db), request.query_params)
+
+    @app.get("/api/public/station-directory")
+    def public_directory(date: str = "", q: str = "", category: str = "", page: int = Query(1, ge=1)):
+        from .public_report_feed import station_directory
+        return station_directory(db, public_date(date), q.strip()[:120], category, page)
+
+    def public_date(date):
+        try:
+            return datetime.strptime(date, "%Y-%m-%d").date().isoformat() if len(date) == 10 else day()
+        except ValueError:
+            return day()
+
     @app.get("/api/public/daily-reports")
     def public_daily_reports(date: str = "", station: str = Query("", max_length=253), page: int = Query(1, ge=1)):
-        from datetime import date as calendar_date
-        from .core import day
         from .public_report_feed import daily_reports
-        try:
-            selected = calendar_date.fromisoformat(date).isoformat() if len(date) == 10 else day()
-        except ValueError:
-            selected = day()
-        return daily_reports(db, selected, station.strip().lower(), page)
+        return daily_reports(db, public_date(date), station.strip().lower(), page)
 
     @app.get("/api/public/stability")
     def public_stability(model: str = "", test: str = ""):
         if len(model) > 150 or len(test) > 64:
             raise HTTPException(422, "筛选条件过长")
-        from .stability import snapshot
-        return snapshot(db, model, test)
+        return observations.get(db, model, test)
 
     @app.get("/api/health")
     def health():
@@ -786,7 +808,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
                         raise HTTPException(404, '公开案例不存在')
                 if path in ("relays.html", "stations.html"):
                     from .public_pages import render
-                    text = render(db, text, path, request.query_params)
+                    text = render(db, text, path, request.query_params, observations)
                     if text is None:
                         raise HTTPException(404, "公开记录不存在")
                 text = text.replace("</head>", '<meta name="modeltool-backend" content="live"></head>')

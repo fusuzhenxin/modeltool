@@ -1,3 +1,50 @@
+/* Initial layout is replaced atomically when the model list is ready. */
+#trace-loading [hidden] { display:none; }
+.trace-loading-body { padding-bottom:28px; }
+.trace-loading-title { font-size:28px; font-weight:800; }
+.trace-placeholder {
+  display:block;
+  height:12px;
+  border-radius:6px;
+  background:var(--line);
+}
+.trace-account { width:clamp(90px,16vw,298px); height:34px; border-radius:10px; }
+.trace-intro { width:78%; margin:12px 0 8px; }
+#trace-loading .trace-method-heading { justify-content:space-between; }
+#trace-loading .trace-method-heading strong { font-size:18px; }
+#trace-loading .trace-modes > div {
+  padding:17px 22px;
+  border:1px solid var(--line);
+  background:var(--card);
+  border-radius:12px;
+  color:var(--ink-2);
+}
+#trace-loading .trace-modes i { margin:7px 0 3px; width:min(85%,145px); }
+.trace-loading-form { padding:18px 20px 24px; min-height:290px; }
+#trace-loading-status { color:var(--ink-2); font-size:13px; }
+.trace-loading-fields { display:grid; grid-template-columns:1fr min(30%,122px); gap:16px; margin:9px 0 24px; }
+.trace-loading-fields i { height:42px; border-radius:10px; }
+.trace-loading-fields i:last-child { background:var(--blue-line); }
+.trace-loading-notes { display:grid; gap:22px; }
+.trace-loading-notes i:first-child { width:40%; }
+.trace-loading-notes i:nth-child(2) { width:94%; }
+.trace-loading-notes i:last-child { width:72%; }
+.trace-loading-bank { margin:16px 0 24px; padding:32px 20px; }
+.trace-loading-bank i { width:min(65%,310px); }
+.trace-load-error .trace-loading-form { display:grid; place-items:center; align-content:center; gap:14px; }
+.trace-load-error .trace-loading-fields, .trace-load-error .trace-loading-notes { display:none; }
+@media(max-width:760px) {
+  #trace-loading .trace-modes > div { padding:14px 12px; }
+  .trace-loading-form { min-height:410px; padding:16px; }
+  .trace-intro { margin-bottom:32px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  #trace-loading:not(.trace-load-error) .trace-placeholder {
+    animation:trace-pulse 1.2s ease-in-out 300ms infinite alternate;
+  }
+}
+@keyframes trace-pulse { to { opacity:.45; } }
+
 /* Reference-bank disclosure on the fingerprint page. */
 .trace-bank-card.panel {
   padding:0;

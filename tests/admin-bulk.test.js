@@ -72,8 +72,9 @@ test("勾选列正确关联当前行，并转义可见名称和 ID", () => {
 
 test("所有列表模块有批量入口，空选择禁用并说明筛选上限", () => {
   for (const kind of ["reports", "stations", "schedules", "jobs", "announcements", "ads", "proposals"]) {
-    const empty = bulk.toolbar(kind, new Set(), 101);
-    assert.match(empty, /选择筛选结果前 100 条/);
+    const limit = kind === "proposals" ? 200 : 100;
+    const empty = bulk.toolbar(kind, new Set(), limit + 1);
+    assert.ok(empty.includes("选择筛选结果前 " + limit + " 条"));
     const buttons = empty.match(/<button[^>]*data-action="bulk-open"[^>]*>/g);
     assert.ok(buttons.length);
     assert.ok(buttons.every((html) => html.includes("disabled")));
@@ -112,12 +113,16 @@ test("真实列表渲染在七个模块都含逐行勾选，并在翻页后保�
   rows[1].status = "done";
   rows[1].report_id = "report1";
   admin.state.selected.add("row0");
-  admin.state.selected.add("row12");
+  admin.state.selected.add("row20");
   for (const kind of Object.keys(bulk.actions)) {
     admin.state.route = kind;
+    const serverPage = ["reports", "jobs"].includes(kind);
+    const size = serverPage || kind === "proposals" ? 20 : 12;
+    admin.state.reportTotal = admin.state.jobTotal = rows.length;
+    admin.state.rows = serverPage ? rows.slice(0, size) : rows;
     admin.state.page = 1;
     const first = admin.listContent();
-    assert.equal((first.match(/data-bulk-id=/g) || []).length, 12, kind);
+    assert.equal((first.match(/data-bulk-id=/g) || []).length, size, kind);
     assert.match(first, /data-bulk-id="row0"[^>]*checked/);
     if (kind === "jobs") {
       assert.match(first, /<th>结果 \/ 用量<\/th>/);
@@ -127,8 +132,9 @@ test("真实列表渲染在七个模块都含逐行勾选，并在翻页后保�
       assert.match(first, /class="muted">—/);
     }
     admin.state.page = 2;
+    if (serverPage) admin.state.rows = rows.slice(size);
     const second = admin.listContent();
-    assert.match(second, /data-bulk-id="row12"[^>]*checked/);
+    assert.match(second, /data-bulk-id="row20"[^>]*checked/);
     assert.doesNotMatch(second, /data-bulk-id="row0"/);
     assert.equal(admin.state.selected.size, 2);
   }
