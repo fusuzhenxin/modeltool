@@ -62,7 +62,7 @@ def register(app, db, admin_session):
             ads = [{"id": r["id"], "title": r["title"], "placement": r["placement"], "deleted": False} for r in db.list("ads", con)]
             current_ids = {r["id"] for r in ads}
             for ad_id in bindings.keys() - current_ids:
-                title = con.execute("SELECT ad_title FROM ad_traffic WHERE ad_id=? ORDER BY at DESC LIMIT 1", (ad_id,)).fetchone()
+                title = con.execute("SELECT ad_title FROM ad_traffic_ads WHERE ad_id=?", (ad_id,)).fetchone()
                 ads.append({"id": ad_id, "title": title[0] if title else "已移除的广告", "placement": "", "deleted": True})
         return {"accounts": [r | {"enabled": bool(r["enabled"]), "ad_ids": [key for key, owner in bindings.items() if owner == r["id"]]} for r in rows],
                 "ads": [r | {"account_id": bindings.get(r["id"], "")} for r in ads]}
@@ -183,7 +183,7 @@ def register(app, db, admin_session):
         data = analytics_data(user, start, end, ad_id, placement, page, traffic)
         titles = {r["id"]: r["title"] for r in data["options"]["ads"]}
         rows = [["开始日期", "结束日期", "流量口径", "广告标题", "所在页面", "页面路径", "展示位置", "曝光次数", "点击次数", "独立访客", "点击率%"]]
-        rows += [[data["start"], data["end"], traffic, titles.get(r["ad_id"], ""), data["options"]["pages"][r["page"]], r["page"], data["options"]["placements"][r["placement"]], r["impressions"], r["clicks"], r["visitors"], r["ctr"]] for r in data["details"]]
+        rows += [[data["start"], data["end"], traffic, titles.get(r["ad_id"], ""), data["options"]["pages"].get(r["page"], r["page"]), r["page"], data["options"]["placements"].get(r["placement"], r["placement"]), r["impressions"], r["clicks"], r["visitors"], r["ctr"]] for r in data["details"]]
         out = io.StringIO()
         writer = csv.writer(out, quoting=csv.QUOTE_ALL)
         for row in rows:

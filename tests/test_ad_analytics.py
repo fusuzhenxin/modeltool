@@ -167,6 +167,67 @@ class AdAnalyticsTests(unittest.TestCase):
             ])
         self.assertEqual(self.send([self.event(record, view="rate_limit_123456789")]).status_code, 429)
 
+    def test_legacy_db_backfill_and_legacy_placement_do_not_error(self):
+        from backend.core import Database, now as current_time
+        from backend import ad_analytics
+        with tempfile.TemporaryDirectory() as directory:
+            raw_db = Database(directory)
+            base_at = current_time() - 86400
+            today = datetime.fromtimestamp(base_at + 86400, TZ).date().isoformat()
+            with raw_db.connect(write=True) as con:
+                con.executescript("""
+                    CREATE TABLE ad_traffic_meta (id INTEGER PRIMARY KEY CHECK(id=1), started REAL NOT NULL);
+                    CREATE TABLE ad_traffic (
+                        at REAL NOT NULL, day TEXT NOT NULL, ad_id TEXT NOT NULL, ad_title TEXT NOT NULL,
+                        placement TEXT NOT NULL, page TEXT NOT NULL, kind TEXT NOT NULL,
+                        visitor TEXT NOT NULL, view_id TEXT NOT NULL, traffic TEXT NOT NULL, reason TEXT NOT NULL,
+                        PRIMARY KEY(view_id,ad_id,placement,page,kind)
+                    );
+                    CREATE INDEX ad_traffic_report ON ad_traffic(day,ad_id,placement,page,traffic);
+                """)
+                con.execute("INSERT INTO ad_traffic_meta VALUES(1,?)", (base_at,))
+                con.executemany("INSERT INTO ad_traffic VALUES(?,?,?,?,?,?,?,?,?,?,?)", [
+                    (base_at + 50, today, "legacy-ad", "较新标题", "dock", "/index.html", "impression", "vis1", "v1", "clean", "rule"),
+                    (base_at + 10, today, "legacy-ad", "较旧标题", "dock", "/points.html", "click", "vis1", "v2", "clean", "rule"),
+                ])
+            upgraded_app = create_app(directory)
+            upgraded_db = upgraded_app.state.db
+            result = ad_analytics.report(upgraded_db, None, None)
+            self.assertEqual(result["summary"], {"impressions": 1, "clicks": 1, "visitors": 1, "ctr": 100.0})
+            self.assertEqual(result["click_sources"], {"task_clicks": 1, "ordinary_clicks": 0})
+            self.assertEqual(result["placements"], [{"placement": "dock", "label": "dock", "impressions": 1, "clicks": 1, "visitors": 1, "ctr": 100.0}])
+            self.assertEqual(result["options"]["ads"][0]["title"], "较新标题")
+            with upgraded_db.connect(write=True) as con:
+                # Duplicate INSERT OR IGNORE must not increment rollups; older timestamp must not overwrite title.
+                con.execute("INSERT OR IGNORE INTO ad_traffic VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                            (base_at + 50, today, "legacy-ad", "较新标题", "dock", "/index.html", "impression", "vis1", "v1", "clean", "rule"))
+                con.execute("INSERT OR IGNORE INTO ad_traffic VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                            (base_at + 5, today, "legacy-ad", "更旧标题", "hero", "/index.html", "impression", "vis2", "v3", "clean", "rule"))
+            after = ad_analytics.report(upgraded_db, None, None)
+            self.assertEqual(after["summary"], {"impressions": 2, "clicks": 1, "visitors": 2, "ctr": 50.0})
+            self.assertEqual(after["options"]["ads"][0]["title"], "较新标题")
+
+    def test_covering_index_plan_and_stamp_cache_invalidation(self):
+        from backend import ad_analytics
+        record = self.tickets()[0]
+        self.assertEqual(self.send([self.event(record)]).json()["accepted"], 1)
+        with self.db.connect() as con:
+            plan = " | ".join(r["detail"] for r in con.execute(
+                "EXPLAIN QUERY PLAN " + ad_analytics._VISITOR_SQL.format(filters=" AND ad_id=? AND placement=?"),
+                ("2026-01-01", "a", "hero"),
+            ))
+        self.assertIn("COVERING INDEX ad_traffic_cover", plan)
+        self.assertNotIn("TEMP B-TREE", plan)
+        with patch("backend.ad_analytics._compute_report", wraps=ad_analytics._compute_report) as spy:
+            first = self.report()
+            second = self.report()
+            self.assertEqual(first, second)
+            self.assertEqual(spy.call_count, 1)
+            self.assertEqual(self.send([self.event(record, view="cache_bust_view_1234")]).json()["accepted"], 1)
+            third = self.report()
+            self.assertEqual(third["summary"]["impressions"], 2)
+            self.assertEqual(spy.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

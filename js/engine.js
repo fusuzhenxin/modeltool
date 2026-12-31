@@ -250,11 +250,45 @@ const MemberRewards = (()=>{
 })();
 
 const Api = {
+  // Only spelling variants belong here. A shared fingerprint baseline is not a routing alias.
+  modelKey(id) {
+    return id.replace(/^(?:anthropic\/(?=claude-)|google\/(?=gemini-)|openai\/(?=gpt-)|deepseek\/(?=deepseek-))/, "")
+      .replace(/^(claude-(?:sonnet|opus|haiku|fable|mythos)-\d+)-(\d{1,2})$/, "$1.$2");
+  },
+  matchModel(id, models) {
+    if (!id || !models?.length) return "";
+    if (models.includes(id)) return id;
+    const key = Api.modelKey(id);
+    const matches = new Set(models.filter(item => typeof item === "string" && Api.modelKey(item) === key));
+    return matches.size === 1 ? [...matches][0] : "";
+  },
+  requestModel(cfg, selected) {
+    const id = (selected || "").trim();
+    return cfg.modelOverride?.trim() || Api.matchModel(id, cfg.discoveredModels) || id;
+  },
+  alternateModel(cfg, requested, error) {
+    if (cfg.modelOverride || error?.code !== "model_unsupported" || error.status === 403) return "";
+    const alternate = Api.matchModel(requested, error.availableModels);
+    return alternate === requested ? "" : alternate;
+  },
+  modelRejection(status, data, message) {
+    if (![400, 403, 404, 422].includes(status)) return null;
+    const error = data?.error || data;
+    const codes = [error?.code, error?.type];
+    if (!codes.some(code => /^(?:model_not_found|model_not_supported|invalid_model|unsupported_model)$/i.test(code)) &&
+        !/不支持(?:该|此|当前|所选)?模型|模型(?:不存在|未找到|不可用)|\b(?:unknown|unsupported|invalid) model\b|\bmodel(?:\s+[\x22\x27\x60]?[\w./-]+[\x22\x27\x60]?)?\s+(?:not found|does not exist|is not supported)\b/i.test(message)) return null;
+    const list = String(message).match(/(?:可用模型(?:示例|列表)?|available models?(?: include)?)\s*[:：]\s*([^。；;\n（(]+)/i);
+    const models = error?.available_models ?? data?.available_models;
+    const available = Array.isArray(models) ? models : (list?.[1] || "").split(/[\s,，、]+/);
+    return Object.assign(new Error("接口返回 " + status + "：" + message), {
+      code: "model_unsupported", status, availableModels: available
+    });
+  },
   temperatureNotice: "接口不支持 temperature，已省略该参数并使用模型默认采样设置；本次不保证 temperature=0。",
   completionTokensNotice: "接口不支持 max_tokens，已改用 max_completion_tokens，输出上限数值保持不变。",
   compatibilityStates: new Map(),
-  compatibilityState(baseUrl, apiKey, model) {
-    const key = JSON.stringify([Api.endpoint(baseUrl), apiKey, String(model).trim()]);
+  compatibilityState(baseUrl, apiKey, model, protocol = "auto") {
+    const key = JSON.stringify([Api.endpoint(baseUrl, protocol), apiKey, String(model).trim()]);
     if (!Api.compatibilityStates.has(key)) {
       if (Api.compatibilityStates.size >= 64) Api.compatibilityStates.delete(Api.compatibilityStates.keys().next().value);
       Api.compatibilityStates.set(key, { omitted: false, completionTokens: false });
@@ -313,18 +347,34 @@ const Api = {
       } else return result;
     }
   },
-  endpoint(baseUrl) {
+  protocolHint(baseUrl, apiKey = "") {
+    const { hostname, pathname } = new URL(baseUrl);
+    // A relay can expose Claude models through either protocol.
+    if (/\/chat\/completions\/*$/i.test(pathname)) return "openai";
+    if (/(^|\.)anthropic\.com$/i.test(hostname) || /\/(?:messages|anthropic(?:\/v1)?)\/*$/i.test(pathname)) return "anthropic";
+    return /^sk-ant-/i.test(apiKey) ? "anthropic" : "auto";
+  },
+  detectProtocol(baseUrl, requested = "auto") {
+    if (requested === "anthropic" || requested === "openai") return requested;
+    return Api.protocolHint(baseUrl) === "anthropic" ? "anthropic" : "openai";
+  },
+  endpoint(baseUrl, protocol = "auto") {
     const raw = String(baseUrl || "").trim().replace(/\/+$/, "");
     if (!raw) throw new Error("请填写接口地址");
     if (!/^https?:\/\//i.test(raw)) throw new Error("接口地址需要以 http:// 或 https:// 开头");
     let parsed;
     try { parsed = new URL(raw); } catch (err) { throw new Error("接口地址格式不对"); }
-    if (/\/chat\/completions$/i.test(parsed.pathname) || /\/messages$/i.test(parsed.pathname)) return raw;
-    if (/anthropic\.com$/i.test(parsed.hostname)) return raw.replace(/\/v1$/, "") + "/v1/messages";
-    return raw + "/chat/completions";
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("接口地址不能包含账号、密钥、查询参数或锚点");
+    const native = Api.isAnthropic(parsed, protocol);
+    const suffix = native ? "/messages" : "/chat/completions";
+    let path = parsed.pathname.replace(/\/+$/, "");
+    const explicit = /\/(chat\/completions|messages)$/i.test(path);
+    path = path.replace(/\/(chat\/completions|messages)$/i, "");
+    if (!explicit && (!path || (native && !/\/v1$/i.test(path)))) path += "/v1";
+    return parsed.origin + path + suffix;
   },
-  isAnthropic(url) {
-    return /anthropic\.com/i.test(url) || /\/v1\/messages$/i.test(url);
+  isAnthropic(url, protocol = "auto") {
+    return Api.detectProtocol(url, protocol) === "anthropic";
   },
   proxyUrl() {
     if (location.protocol === "http:" || location.protocol === "https:") return location.origin + "/api/chat";
@@ -478,10 +528,10 @@ const Api = {
     }
     return { status, ok: status >= 200 && status < 300, text };
   },
-  async finish({ baseUrl, apiKey, model, system, user }) {
+  async finish({ baseUrl, apiKey, model, system, user, protocol = "auto" }) {
     if (!String(apiKey || "").trim()) throw new Error("请填写密钥");
     if (!String(model || "").trim()) throw new Error("请选择模型，或填写模型 ID");
-    const url = Api.endpoint(baseUrl);
+    const url = Api.endpoint(baseUrl, protocol);
     const anthropic = Api.isAnthropic(url);
     const bare = !!arguments[0].bare;
     const long = !!arguments[0].long;
@@ -489,25 +539,29 @@ const Api = {
     const noReasoning = !!arguments[0].noReasoning;
     const reasoningModel = /^claude(?:-|$)/i.test(model.trim()) || !anthropic && /^(?:gpt-[56](?:[.-]|$)|o[1-9](?:[.-]|$))/i.test(model.trim());
     const configuredLimit = arguments[0].outputTokenLimit ?? Api.outputTokenLimit;
-    const limit = Number.isInteger(configuredLimit) && configuredLimit >= 0 ? configuredLimit : bare || long ? 8192 : reasoningModel ? 4096 : 256;
+    // Messages requires a positive budget for generation, even with the site's
+    // "no limit" setting. OpenAI-compatible relays can omit the field.
+    const fallbackLimit = bare || long ? 8192 : reasoningModel || anthropic ? 4096 : 256;
+    const limit = Number.isInteger(configuredLimit) && configuredLimit >= (anthropic ? 1 : 0) ? configuredLimit : fallbackLimit;
     const asked = quick ? "请直接从作品本身开始输出，不要先长时间思考。\n\n" + user : user;
-    const payload = bare
-      ? { model: model.trim(), max_tokens: limit, messages: [{ role: "user", content: user }] }
-      : anthropic
-        ? { model: model.trim(), max_tokens: limit, temperature: long ? 0.4 : 0, system, messages: [{ role: "user", content: asked }] }
+    const payload = anthropic
+      ? { model: model.trim(), max_tokens: limit, ...(bare ? {} : { temperature: long ? 0.4 : 0, system }), messages: [{ role: "user", content: bare ? user : asked }] }
+      : bare
+        ? { model: model.trim(), max_tokens: limit, messages: [{ role: "user", content: user }] }
         : { model: model.trim(), temperature: long ? 0.4 : 0, max_tokens: limit, messages: [{ role: "system", content: system }, { role: "user", content: asked }] };
     if (limit === 0) delete payload.max_tokens;
     if (!bare && !anthropic && long && !noReasoning) payload.reasoning_effort = quick ? "none" : "low";
     if (long && !arguments[0].noStream) payload.stream = true;
-    const state = Api.compatibilityState(baseUrl, apiKey, model);
+    const state = Api.compatibilityState(url, apiKey, model);
     let response = await Api.withCompatibility(payload, async (request) => {
+      arguments[0].onRequest?.();
       let upstream;
       try {
         upstream = await fetch(Api.proxyUrl(), {
           method: "POST",
           signal: arguments[0].signal,
           headers: { "Content-Type": "application/json", ...MemberRewards.headers() },
-          body: JSON.stringify({ baseUrl, apiKey, payload: request, ...(long ? { streamResponse: true } : { queueEvents: true }),
+          body: JSON.stringify({ baseUrl: url, apiKey, payload: request, ...(long ? { streamResponse: true } : { queueEvents: true }),
             testKind: arguments[0].testKind })
         });
       } catch (err) {
@@ -524,6 +578,8 @@ const Api = {
       const waited = UI.gatewayWait(response.status, text);
       if (waited) throw Object.assign(new Error(arguments[0].retried ? "已经重试过一次，对方 Cloudflare 仍未及时收到数据。需要中转站持续回传流式内容，或提供没有这层网关时限的接口地址。" : waited), { gateway524: true });
       const messageEarly = (data && data.error && (data.error.message || data.error)) || (data && data.message) || text.slice(0, 180) || ("HTTP " + response.status);
+      const rejection = Api.modelRejection(response.status, data, messageEarly);
+      if (rejection) throw rejection;
       if (response.status === 400 && /stream/i.test(String(messageEarly)) && payload.stream) {
         throw Object.assign(new Error("接口不支持流式输出"), { streamRejected: true });
       }
@@ -537,12 +593,18 @@ const Api = {
       const stopped = UI.platformStop(response.status, text);
       if (stopped) throw new Error(stopped);
       if ([502, 503, 504].includes(response.status)) throw new Error("中转站或转发链路返回 " + response.status + "，可能是上游繁忙、等待超时或连接中断。请稍后手动重试。");
-      const message = (data && data.error && (data.error.message || data.error)) || (data && data.message) || text.slice(0, 180) || ("HTTP " + response.status);
+      const message = messageEarly;
       if (String(message).indexOf("1010") >= 0) {
         const local = UI.siteIsLocal() ? "请关掉本机转发窗口后重新双击 start.bat，再测一次。" : "";
         throw new Error("接口被 Cloudflare 拦截（1010）。" + local + "地址建议写成 https://域名/v1 。");
       }
-      throw new Error("接口返回 " + response.status + "：" + message);
+      const wrongRoute = [404, 405].includes(response.status) &&
+        !/model|模型|分组|渠道|额度|余额|权限/i.test(String(data?.error?.code || "") + " " + message) &&
+        /not found|invalid url|no route|cannot post|method not allowed|unknown (?:route|endpoint)|路径不存在|接口不存在/i.test(message);
+      const needsMessages = [400, 401, 422].includes(response.status) &&
+        /(?:missing|required|must provide).{0,45}(?:x-api-key|anthropic-version)|(?:x-api-key|anthropic-version).{0,45}(?:missing|required)|use (?:the )?(?:\/v1\/)?messages (?:api|endpoint)/i.test(message);
+      throw Object.assign(new Error("接口返回 " + response.status + "：" + message),
+        { messagesRequired: !anthropic && (wrongRoute || needsMessages) });
     }
     const content = anthropic
       ? Api.messageText((data && data.content) || [])
@@ -620,20 +682,20 @@ const Api = {
     }
     return null;
   },
-  async ask(item, modelId, remaining) {
+  async ask(item, model, remaining) {
     const cfg = Store.api();
-    const model = (cfg.modelOverride || modelId || "").trim();
     const content = await Api.complete({
       baseUrl: cfg.baseUrl,
       apiKey: cfg.apiKey,
       model,
+      protocol: cfg.protocol,
       system: item.format ? "请独立推理，不联网、不编程、不调用外部工具。仅按题目格式输出最终答案，不加解释。" : "你在做单项选择题。只输出一个大写字母 A、B、C 或 D，不要输出解释。",
       requireComplete: !!item.format,
       remaining,
       quiz: !!item.format,
       user: Api.prompt(item)
     });
-    const compatibility = Api.compatibilityNotes(Api.compatibilityState(cfg.baseUrl, cfg.apiKey, model)).join(" ");
+    const compatibility = Api.compatibilityNotes(Api.compatibilityState(cfg.baseUrl, cfg.apiKey, model, cfg.protocol)).join(" ");
     const choice = item.format ? Api.parseShortAnswer(content, item.format) : Api.parseChoice(content, item.options.length);
     return { content, choice, compatibility };
   }

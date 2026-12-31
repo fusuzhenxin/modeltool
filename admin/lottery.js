@@ -28,15 +28,175 @@ const AdminLottery={
   form.addEventListener('submit',async event=>{event.preventDefault();event.stopPropagation();const button=form.querySelector('[type=submit]'),error=form.querySelector('.error-box');button.disabled=true;error.textContent='';try{const result=await save(new FormData(form));if(result?.id)this.roundId=result.id;dialog.close();dialog.classList.remove('lottery-admin-dialog');c.toast('操作已保存');await c.refresh();}catch(e){error.textContent=e.message;}finally{button.disabled=false;}});
   return form;
  },
- values(form){const value=name=>String(form.get(name)||'').trim(),number=name=>Number(form.get(name));return {title:value('title'),description:value('description'),prize_title:value('prize_title'),prize_value:value('prize_value'),prize_count:number('prize_count'),image:value('image'),sponsor:value('sponsor'),sponsor_url:value('sponsor_url'),instructions:value('instructions'),points:number('points'),per_member_limit:number('per_member_limit'),ticket_limit:number('ticket_limit'),unique_winners:form.has('unique_winners'),automatic:form.has('automatic'),delivery_kind:value('delivery_kind'),...Object.fromEntries(['opens_at','closes_at','draw_at','reveal_at'].map(key=>[key,new Date(value(key)+':00+08:00').toISOString()])),codes:value('codes').split(/\r?\n/).map(v=>v.trim()).filter(Boolean)};},
+ values(form){const value=name=>String(form.get(name)||'').trim(),number=name=>Number(form.get(name));return {title:value('title'),description:value('description'),prize_title:value('prize_title'),prize_value:value('prize_value'),prize_count:number('prize_count'),image:value('image'),sponsor:value('sponsor'),sponsor_url:value('sponsor_url'),instructions:value('instructions'),points:number('points'),per_member_limit:number('per_member_limit'),ticket_limit:number('ticket_limit'),unique_winners:form.has('unique_winners'),automatic:form.has('automatic'),delivery_kind:value('delivery_kind'),...Object.fromEntries(['opens_at','closes_at','draw_at','reveal_at'].map(key=>[key,new Date(value(key)+':00+08:00').toISOString()])),codes:this.parseCodes(value('codes')).rows.map(row=>row.value)};},
+ codeEditor(append){
+  return `<div class="field al-codes">
+   <div class="al-code-bar">
+    <label for="f-codes">${append?'追加':'奖品'}兑换码 <span>每行一个</span></label>
+    <div class="al-code-counts" role="status"><span data-al-count></span><strong data-al-stock></strong></div>
+   </div>
+   <div class="al-code-input">
+    <div class="al-code-gutter" aria-hidden="true"><div></div></div>
+    <textarea name="codes" id="f-codes" rows="6" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="al-code-hint al-code-error" placeholder="粘贴兑换码，按回车分隔。空行会自动忽略。"></textarea>
+   </div>
+   <div class="al-code-bar">
+    <span id="al-code-hint">每条最多 2,000 个字符。点选任一行可切换预览。</span>
+    <button type="button" class="btn small al-preview-toggle" aria-expanded="false" aria-controls="al-code-preview" disabled>
+     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+     <span>预览中奖效果</span>
+    </button>
+   </div>
+   <div id="al-code-error" role="alert"></div>
+   <section id="al-code-preview" aria-label="中奖用户视角" hidden>
+    <div class="al-code-bar">
+     <b>中奖用户视角</b>
+     <div class="al-code-nav">
+      <button type="button" class="btn small" data-al-step="-1">上一条</button>
+      <span data-al-index aria-live="polite"></span>
+      <button type="button" class="btn small" data-al-step="1">下一条</button>
+     </div>
+    </div>
+    <div class="lt-records">
+     <article>
+      <div><span class="lt-record-mark is-winner">✦</span><div><h3 data-al-round-title></h3><p>NO. 000001 · 示例编号</p></div></div>
+      <span class="lt-result-tag is-winner">恭喜中奖</span>
+      <details class="lt-delivery" open>
+       <summary>查看奖品领取内容</summary>
+       <h4></h4><pre></pre><p></p>
+      </details>
+     </article>
+    </div>
+    <div class="al-code-meta"><span data-al-line></span><span>仅预览本次输入，实际仅中奖者可见</span></div>
+   </section>
+  </div>`;
+ },
+ parseCodes(text){
+  const rows=[],seen=new Map();
+  let valid=0,firstError='';
+  const lines=text.split(/\r?\n/);
+  for(let i=0;i<lines.length;i++){
+   const value=lines[i].trim();
+   if(!value)continue;
+   const line=i+1;
+   const length=Array.from(value).length;
+   let error='';
+   if(length>2000)error=`共 ${length} 个字符，超过 2,000 个字符`;
+   else if(/[\x00-\x1f]/.test(value))error='包含制表符或其他控制字符';
+   else if(seen.has(value))error=`与第 ${seen.get(value)} 行重复`;
+   else {seen.set(value,line);valid++;}
+   if(error&&!firstError)firstError=`第 ${line} 行${error}，请修改后再保存。`;
+   rows.push({line,value,length,error});
+  }
+  if(rows.length>1000)firstError='一次最多导入 1,000 条，请分批追加。';
+  return {rows,valid,firstError,lines:lines.length};
+ },
+ bindCodes(form,round){
+  const field=name=>form.elements.namedItem(name);
+  const panel=form.querySelector('.al-codes'),find=selector=>panel.querySelector(selector);
+  const codes=field('codes'),gutter=find('.al-code-gutter div');
+  const stock=find('[data-al-stock]'),toggle=find('.al-preview-toggle'),preview=find('#al-code-preview');
+  const prev=find('[data-al-step="-1"]'),next=find('[data-al-step="1"]');
+  const available=round?.available_codes||0;
+  let index=0,batch;
+  function showCode(){
+   const {rows}=batch;
+   index=Math.min(index,Math.max(rows.length-1,0));
+   const item=rows[index];
+   if(!item||panel.hidden)preview.hidden=true;
+   toggle.disabled=!item;
+   toggle.setAttribute('aria-expanded',String(!preview.hidden));
+   toggle.querySelector('span').textContent=preview.hidden?'预览中奖效果':'收起预览';
+   const content=find('pre');
+   const value=preview.hidden?'':item.value;
+   if(content.textContent!==value){
+    content.textContent=value;
+    content.scrollTop=0;
+   }
+   if(preview.hidden)return;
+   find('[data-al-index]').textContent=`${index+1} / ${rows.length}`;
+   prev.disabled=index===0;
+   next.disabled=index===rows.length-1;
+   find('[data-al-round-title]').textContent=field('title').value.trim()||'活动名称';
+   find('h4').textContent=field('prize_title').value.trim()||'奖品名称';
+   find('.lt-delivery p').textContent=field('instructions').value.trim();
+   const meta=find('[data-al-line]');
+   meta.textContent=`第 ${item.line} 行 · ${item.error || item.length+' 个字符'}`;
+   meta.classList.toggle('is-invalid',!!item.error);
+  }
+  function syncLines(){
+   if(!batch)return;
+   const height=parseFloat(getComputedStyle(codes).lineHeight);
+   const first=Math.floor(codes.scrollTop/height);
+   const count=Math.min(batch.lines-first,Math.ceil(codes.clientHeight/height)+1);
+   gutter.textContent=Array.from({length:count},(_,i)=>first+i+1).join('\n');
+   gutter.style.transform=`translateY(${first*height-codes.scrollTop}px)`;
+  }
+  function update(event){
+   const name=event?.target.name;
+   if(event&&!['codes','prize_count','delivery_kind','title','prize_title','instructions'].includes(name))return;
+   panel.hidden=field('delivery_kind').value!=='code';
+   codes.disabled=panel.hidden;
+   if(!batch||name==='codes'){
+    batch=AdminLottery.parseCodes(codes.value);
+    codes.setCustomValidity(batch.firstError);
+    find('#al-code-error').textContent=batch.firstError;
+    if(!codes.value)index=0;
+   }
+   if(!panel.hidden){
+    const needed=Number(field('prize_count').value);
+    const missing=needed-available-batch.valid;
+    const count=round?`库存 ${available} · 新增 ${batch.rows.length}`:`已输入 ${batch.rows.length} 条`;
+    find('[data-al-count]').textContent=count+(batch.firstError?` · 有效 ${batch.valid} 条`:'');
+    stock.hidden=!needed;
+    stock.dataset.state=batch.firstError?'error':missing>0?'short':'ready';
+    stock.textContent=batch.firstError?'请检查':missing>0?`还差 ${missing} 条`:'数量充足';
+    syncLines();
+   }
+   showCode();
+  }
+  toggle.addEventListener('click',()=>{
+   preview.hidden=!preview.hidden;
+   find('details').open=true;
+   showCode();
+   if(!preview.hidden)preview.scrollIntoView({block:'nearest'});
+  });
+  for(const button of [prev,next])button.addEventListener('click',()=>{
+   index+=Number(button.dataset.alStep);
+   find('details').open=true;
+   showCode();
+  });
+  codes.addEventListener('click',()=>{
+   const line=codes.value.slice(0,codes.selectionStart).split('\n').length;
+   const target=batch.rows.findIndex(row=>row.line===line);
+   if(target===-1)return;
+   index=target;
+   find('details').open=true;
+   showCode();
+  });
+  codes.addEventListener('scroll',syncLines);
+  const resize=new ResizeObserver(syncLines);
+  resize.observe(codes);
+  form.closest('dialog').addEventListener('close',()=>{
+   resize.disconnect();
+   codes.value='';
+   find('pre').textContent='';
+   batch=null;
+  },{once:true});
+  form.addEventListener('input',update);
+  field('delivery_kind').addEventListener('change',update);
+  update();
+ },
  edit(round){
   const c=this.context,now=Date.now()/1000,p=round||{points:20,prize_count:5,per_member_limit:3,ticket_limit:10000,delivery_kind:'code',unique_winners:true,automatic:true,opens_at:now,closes_at:now+86400,draw_at:now+93600,reveal_at:now+93600};
   const section=(number,title,body)=>`<section class="al-form-section"><h3><span>${number}</span>${title}</h3>${body}</section>`;
-  const basics=section('01','活动与奖品',c.input('title','活动名称',p.title||'','text','','required maxlength="80" placeholder="例如：每日抽奖 · AI 灵感补给"')+c.area('description','活动介绍',p.description||'','','maxlength="500" rows="2"')+`<div class="field-row">${c.input('prize_title','奖品名称',p.prize_title||'','text','','required maxlength="80" placeholder="例如：$100 API Key"')}${c.input('prize_value','展示面额',p.prize_value||'','text','仅用于展示，不影响积分扣除','maxlength="40" placeholder="$100"')}</div>`+`<div class="field-row">${c.input('prize_count','奖品数量',p.prize_count,'number','','required min="1" max="500"')}${c.select('delivery_kind','发放方式',[['code','中奖后自动发码'],['manual','运营人工发放']],p.delivery_kind)}</div>`+c.area('codes',round?'追加兑换码（每行一个）':'奖品兑换码（每行一个）','','自动发码需导入不少于奖品数量的码。只在中奖用户的记录中展示。'+(round?` 当前待分配 ${round.available_codes} 个。`:''),'maxlength="2000000" rows="3"')+c.input('image','奖品图片链接（可选）',p.image||'','url','','maxlength="500"')+`<div class="field-row">${c.input('sponsor','奖品提供方（可选）',p.sponsor||'','text','','maxlength="80"')}${c.input('sponsor_url','提供方网址（可选）',p.sponsor_url||'','url','','maxlength="500"')}</div>`);
+  const basics=section('01','活动与奖品',c.input('title','活动名称',p.title||'','text','','required maxlength="80" placeholder="例如：每日抽奖 · AI 灵感补给"')+c.area('description','活动介绍',p.description||'','','maxlength="500" rows="2"')+`<div class="field-row">${c.input('prize_title','奖品名称',p.prize_title||'','text','','required maxlength="80" placeholder="例如：$100 API Key"')}${c.input('prize_value','展示面额',p.prize_value||'','text','仅用于展示，不影响积分扣除','maxlength="40" placeholder="$100"')}</div>`+`<div class="field-row">${c.input('prize_count','奖品数量',p.prize_count,'number','','required min="1" max="500"')}${c.select('delivery_kind','发放方式',[['code','中奖后自动发码'],['manual','运营人工发放']],p.delivery_kind)}</div>`+this.codeEditor(!!round)+c.input('image','奖品图片链接（可选）',p.image||'','url','','maxlength="500"')+`<div class="field-row">${c.input('sponsor','奖品提供方（可选）',p.sponsor||'','text','','maxlength="80"')}${c.input('sponsor_url','提供方网址（可选）',p.sponsor_url||'','url','','maxlength="500"')}</div>`);
   const rules=section('02','参与规则',`<div class="field-row">${c.input('points','每份消耗积分',p.points,'number','0 表示免费参与','required min="0" max="100000"')}${c.input('per_member_limit','每人本轮最多份数',p.per_member_limit,'number','','required min="1" max="100"')}</div>`+c.input('ticket_limit','本轮总份额上限',p.ticket_limit,'number','','required min="1" max="100000"')+`<label class="check-field"><input type="checkbox" name="unique_winners" ${p.unique_winners?'checked':''}>每个账号最多中奖一次</label>`);
   const timing=section('03','开奖安排',`<p class="tabs-note">全部时间按北京时间（UTC+8）保存与展示。</p><div class="field-row">${c.input('opens_at','报名开始',this.inputDate(p.opens_at),'datetime-local','','required')}${c.input('closes_at','报名截止',this.inputDate(p.closes_at),'datetime-local','','required')}</div><div class="field-row">${c.input('draw_at','开奖时间',this.inputDate(p.draw_at),'datetime-local','','required')}${c.input('reveal_at','结果公开',this.inputDate(p.reveal_at),'datetime-local','','required')}</div><label class="check-field"><input type="checkbox" name="automatic" ${p.automatic?'checked':''}>到达开奖时间自动抽取</label>`+c.area('instructions','中奖后的领取说明',p.instructions||'','','maxlength="1500" rows="3"'));
   const form=this.dialog(round?'编辑抽奖草稿':'新建抽奖活动',`<div class="al-editor-layout"><div>${basics}${rules}${timing}</div><aside class="al-editor-aside"><span class="al-eyebrow">PRIZE PREVIEW</span><div class="al-editor-preview"><span>✦</span><h3 data-al-preview-title>你的下一份惊喜</h3><strong data-al-preview-value>探索好礼</strong><p data-al-preview-summary></p></div><h4>发布前核对</h4><ul><li>奖品内容和领取说明已确认</li><li>自动发码时，码库数量充足</li><li>截止、开奖与公开时间正确</li></ul><p>先保存为草稿，再从活动配置发布。发布后规则锁定，不能修改赔率或重抽。</p></aside></div>`,f=>c.api('admin/lottery/rounds'+(round?'/'+round.id:''),round?'PUT':'POST',{...this.values(f),...(round?{version:round.version}:{})}));
-  const preview=()=>{form.querySelector('[data-al-preview-title]').textContent=form.elements.namedItem('prize_title').value||'你的下一份惊喜';form.querySelector('[data-al-preview-value]').textContent=form.elements.namedItem('prize_value').value||'探索好礼';form.querySelector('[data-al-preview-summary]').textContent=`${form.elements.namedItem('prize_count').value} 份奖品 · ${form.elements.namedItem('points').value} 积分 / 份`;const codes=form.elements.namedItem('codes');codes.closest('.field').hidden=form.elements.namedItem('delivery_kind').value!=='code';};form.addEventListener('input',preview);form.addEventListener('change',preview);preview();
+  const preview=()=>{form.querySelector('[data-al-preview-title]').textContent=form.elements.namedItem('prize_title').value||'你的下一份惊喜';form.querySelector('[data-al-preview-value]').textContent=form.elements.namedItem('prize_value').value||'探索好礼';form.querySelector('[data-al-preview-summary]').textContent=`${form.elements.namedItem('prize_count').value} 份奖品 · ${form.elements.namedItem('points').value} 积分 / 份`;};
+  form.addEventListener('input',preview);
+  preview();
+  this.bindCodes(form,round);
  },
  async action(action,id){
   const c=this.context,round=this.data.selected,E=this.esc;

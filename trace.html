@@ -44,10 +44,10 @@
   <meta name="twitter:description" content="GPT、Claude 使用 ModelTrace 数字指纹，其他已覆盖版本支持单词分布参考比对；没有对应基准时不作模型身份判定。">
   <meta name="twitter:image" content="https://www.modeltool.cn/assets/og-cover.png">
   <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://www.modeltool.cn/trace.html#webpage","url":"https://www.modeltool.cn/trace.html","name":"模型指纹检测 - 自动或手动检测，免填密钥也能测 | 大模型降智检测","description":"GPT、Claude 使用 ModelTrace 数字指纹，其他已覆盖版本支持单词分布参考比对；没有对应基准时不作模型身份判定。","inLanguage":"zh-CN","isPartOf":{"@id":"https://www.modeltool.cn/#website"},"about":{"@id":"https://www.modeltool.cn/#org"},"primaryImageOfPage":{"@type":"ImageObject","url":"https://www.modeltool.cn/assets/og-cover.png"},"breadcrumb":{"@id":"https://www.modeltool.cn/trace.html#breadcrumb"}},{"@type":"BreadcrumbList","@id":"https://www.modeltool.cn/trace.html#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://www.modeltool.cn/index.html"},{"@type":"ListItem","position":2,"name":"指纹检测","item":"https://www.modeltool.cn/trace.html"}]}]}</script>
-  <link rel="stylesheet" href="css/style.css?v=quiz-063911">
-  <link rel="stylesheet" href="css/trace-bank.css?v=trace-loading-1">
+  <link rel="stylesheet" href="css/style.css?v=4b85743ea110">
+  <link rel="stylesheet" href="css/trace-bank.css?v=0d845d480684">
   <link rel="stylesheet" href="css/trace-history.css?v=20261217-all">
-  <link rel="stylesheet" href="css/trace-share.css?v=20261220-sharing">
+  <link rel="stylesheet" href="css/trace-share.css?v=db76bd8a5c46">
   <link rel="stylesheet" href="css/announcements.css?v=20261217-all">
   <link rel="stylesheet" href="css/ads.css?v=20261217-all">
 </head>
@@ -106,23 +106,42 @@
     </script>
   </div>
   <section class="page-seo" aria-label="页面说明">
-  <div class="container">
-  <h1 class="seo-only-h1">模型指纹检测</h1>
-    <h2>模型指纹检测</h2>
-  <p>2026-12-21 新增 Claude Opus 5.6、Claude Sonnet 5.6、Mistral 5 Flash 和 Mistral 5 Nano，每款新增 36 份参考回答。现共收录 90 个参考模型，涵盖 18 个家族、4,285 份回答。</p>
-  <p>2026-12-19 新增 Gemini Helium（gemini-helium），共收录 86 个参考模型，涵盖 17 个家族，其中包含 12 个 Gemini 型号。参考库含 4,141 份回答，已补充 GPT 的 xhigh 和 max 推理档样本，保留两个盘古型号。此前收录的 GPT-6.3 Astra、Muse Ember 1.1 和 DeepSeek V4.1 Flash 1214 均可继续使用。</p>
-  <p>模型指纹检测支持 API 自动检测和免填密钥的手动检测。复制三道数字题，在自己的客户端作答后粘贴回答，即可在浏览器本地对照指纹库。</p>
-  <p>数字指纹库使用开源项目 lm-detector / dubias（MIT）的算法和参考回答，部分原始数据来自 ModelTrace。排名与置信度只在库内比较，不能证明模型身份。其他已覆盖版本保留单词分布参考比对。</p>
-  <h3>历史版本说明与更新记录</h3>
-  <p>指纹库来自开源项目 ModelTrace，新版覆盖 GPT 与 Claude 共 22 个模型，未达归因阈值时拒绝匹配。其他已覆盖版本支持单词分布参考比对，示例结果不作正式身份判定。</p>
-  <p>数字指纹库来自开源项目 lm-detector / dubias（MIT），覆盖 GPT、Claude、Gemini、DeepSeek、Qwen、Kimi、Grok 等 78 个参考模型，部分原始数据来自 ModelTrace。排名与置信度只在库内比较，不能证明模型身份；其他已覆盖版本保留单词分布参考比对。</p>
-  <p>模型下拉仅展示参考库中的 78 个参考型号。</p>
-  <p>2026-12-07 补充：参考库及下拉列表已更新为 82 个参考模型，含全部 11 个 Gemini 型号；前述 78 个为旧版说明。</p>
-  <p>2026-12-12 更新：新增 GPT-6.3 Astra 和 Muse Ember 1.1，现有 84 个参考模型。两个新型号均支持 API 自动检测和手动检测。</p>
-  <p>2026-12-17 更新：新增 DeepSeek V4.1 Flash 1214，参考库增至 85 个模型，支持 API 自动检测和手动检测。</p>
-  <nav aria-label="相关测试"><a href="detect.html">降智检测</a><a href="trace.html">指纹检测</a><a href="basic.html">能力测试</a><a href="candy.html">糖果测试</a><a href="pelican.html">鹈鹕骑车</a><a href="relay.html">中转站检测</a><a href="compare.html">模型对比</a><a href="guide.html">评测说明</a></nav>
-</div>
-</section>
+    <div class="container trace-notes">
+      <div class="trace-notes-overview">
+        <div>
+          <div class="trace-notes-heading">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a10 10 0 0 1 16 0M2 13v-1a10 10 0 0 1 .4-2.8M22 15v-3a10 10 0 0 0-.4-2.8M4.2 18A13 13 0 0 0 5.5 12a6.5 6.5 0 0 1 13 0c0 2.8.3 4.7 1.2 7M7.6 20.4A21 21 0 0 0 9 12a3 3 0 0 1 6 0c0 4 .6 7 1.4 9M12 12c0 3.5-.3 6.7-1.1 10"/></svg>
+            <h1 class="seo-only-h1">模型指纹检测</h1>
+            <h2>模型指纹检测</h2>
+          </div>
+          <p>模型指纹检测支持 API 自动检测和免填密钥的手动检测。复制三道数字题，在自己的客户端作答后粘贴回答，即可在浏览器本地对照指纹库。</p>
+          <p>数字指纹库使用开源项目 lm-detector / dubias（MIT）的算法和参考回答，部分原始数据来自 ModelTrace。排名与置信度只在库内比较，不能证明模型身份。其他已覆盖版本保留单词分布参考比对。</p>
+        </div>
+        <p class="trace-update"><time datetime="2026-12-21"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7.5 15l3 3 5-5"/></svg>2026-12-21</time> 新增 Claude Opus 5.6、Claude Sonnet 5.6、Mistral 5 Flash 和 Mistral 5 Nano，每款新增 36 份参考回答。<span>现共收录 <b>90 个参考模型</b>，涵盖 <b>18 个家族</b>、<b>4,285 份回答</b>。</span></p>
+      </div>
+      <details id="trace-changelog" open>
+        <summary>
+          <h3><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v5h5M3.5 9a9 9 0 1 1 .5 7M12 7v5l3 2"/></svg>历史版本说明与更新记录</h3>
+        </summary>
+        <div class="trace-timeline">
+          <div class="trace-original">
+            <p>指纹库来自开源项目 ModelTrace，新版覆盖 GPT 与 Claude 共 22 个模型，未达归因阈值时拒绝匹配。其他已覆盖版本支持单词分布参考比对，示例结果不作正式身份判定。</p>
+            <p>数字指纹库来自开源项目 lm-detector / dubias（MIT），覆盖 GPT、Claude、Gemini、DeepSeek、Qwen、Kimi、Grok 等 78 个参考模型，部分原始数据来自 ModelTrace。排名与置信度只在库内比较，不能证明模型身份；其他已覆盖版本保留单词分布参考比对。</p>
+            <p>模型下拉仅展示参考库中的 78 个参考型号。</p>
+          </div>
+          <p><time datetime="2026-12-07">2026-12-07</time> 补充：参考库及下拉列表已更新为 82 个参考模型，含全部 11 个 Gemini 型号；前述 78 个为旧版说明。</p>
+          <p><time datetime="2026-12-12">2026-12-12</time> 更新：新增 GPT-6.3 Astra 和 Muse Ember 1.1，现有 84 个参考模型。两个新型号均支持 API 自动检测和手动检测。</p>
+          <p><time datetime="2026-12-17">2026-12-17</time> 更新：新增 DeepSeek V4.1 Flash 1214，参考库增至 85 个模型，支持 API 自动检测和手动检测。</p>
+          <p><time datetime="2026-12-19">2026-12-19</time> 新增 Gemini Helium（gemini-helium），共收录 86 个参考模型，涵盖 17 个家族，其中包含 12 个 Gemini 型号。参考库含 4,141 份回答，已补充 GPT 的 xhigh 和 max 推理档样本，保留两个盘古型号。此前收录的 GPT-6.3 Astra、Muse Ember 1.1 和 DeepSeek V4.1 Flash 1214 均可继续使用。</p>
+        </div>
+      </details>
+      <nav aria-label="相关测试"><a href="detect.html">降智检测</a><a href="trace.html">指纹检测</a><a href="basic.html">能力测试</a><a href="candy.html">糖果测试</a><a href="pelican.html">鹈鹕骑车</a><a href="relay.html">中转站检测</a><a href="compare.html">模型对比</a><a href="guide.html">评测说明</a></nav>
+    </div>
+  </section>
+  <script>
+    // The complete archive is visible even when scripts are unavailable.
+    document.getElementById("trace-changelog").open = false;
+  </script>
   <footer class="site-footer">
   <div class="container">
     <div class="footer-grid footer-grid-privacy">
@@ -172,15 +191,15 @@
   <noscript>启用 JavaScript 后可以运行测试。本页说明可以直接阅读。</noscript>
   <script src="js/report-quality.js?v=20261217-all"></script>
   <script src="js/data.js?v=20261217-all"></script>
-  <script src="js/engine.js?v=quiz-063911"></script>
-  <script src="js/store.js?v=task-storage-3"></script>
-  <script src="js/ui.js?v=quiz-063911"></script>
+  <script src="js/engine.js?v=d6e42dcf4e44"></script>
+  <script src="js/store.js?v=03a3f56aaf66"></script>
+  <script src="js/ui.js?v=d61b364b00f1"></script>
   <script src="js/vendor/modeltrace-core.js?v=20261217-all"></script>
   <script src="js/vendor/lm-fingerprint-core.js?v=20261219-rerank2"></script>
   <script src="js/vendor/token-fingerprint-core.js?v=20261217-all"></script>
-  <script src="js/token-trace.js?v=quiz-063911"></script>
+  <script src="js/token-trace.js?v=20a83f42fe4e"></script>
   <script src="js/trace-cache.js?v=2"></script>
-  <script src="js/trace.js?v=trace-cache-2"></script>
+  <script src="js/trace.js?v=18c05fea0954"></script>
   <script src="js/qr.js?v=20261217-all"></script>
   <script src="js/share-stats.js?v=20261220-stats"></script>
   <script src="js/poster.js?v=quiz-063911"></script>
@@ -192,7 +211,7 @@
   <script src="js/ads.js?v=20261217-all"></script>
   <script src="js/test-usage.js?v=20261217-all"></script>
   <script src="js/trace-share.js?v=20261220-stats"></script>
-  <script src="js/pages.js?v=trace-cache-2"></script>
+  <script src="js/pages.js?v=efb291bef11f"></script>
   <script>
     Promise.resolve().then(() => App.start("trace")).catch(traceLoadFailed)
       .finally(() => clearTimeout(traceLoadTimer));

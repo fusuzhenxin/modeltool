@@ -83,6 +83,24 @@ test("编辑保留密钥，另一个站点无法沿用，试连不会切换当�
   assert.equal(store.api().apiKey, first.apiKey);
 });
 
+test("接口目录随配置保存，换站后迟到的旧响应不能替换新站的模型", async () => {
+  const { open } = await browser();
+  const store = await open();
+  await store.saveApi({...first, protocol:"anthropic", discoveredModels:["a","a","b"]});
+  const [a] = store.apiProfiles();
+  let finish;
+  const pending = store.refreshModels(() => new Promise(resolve => { finish = resolve; }));
+  await store.saveApi({...second, id:"", discoveredModels:["c"]});
+  finish({models:["stale"]});
+  assert.equal(await pending, null);
+  assert.deepEqual([...store.api().discoveredModels], ["c"]);
+  await store.selectApi(a.id);
+  assert.equal(store.api().protocol, "anthropic");
+  assert.deepEqual([...store.api().discoveredModels], ["a","b"]);
+  await store.saveApi({...first,id:a.id,baseUrl:first.baseUrl+"/new",discoveredModels:["d"]});
+  assert.deepEqual([...(await open()).api().discoveredModels], ["d"]);
+});
+
 test("同域名可用不同密钥，删除当前配置后回退，最后一套删除后清空", async () => {
   const { open } = await browser();
   const store = await open();

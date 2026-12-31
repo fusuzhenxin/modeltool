@@ -72,8 +72,8 @@ test("广告分析页面转义广告文案，明确页面、物理位置及统�
   const context=vm.createContext({URLSearchParams,Date});
   vm.runInContext(fs.readFileSync('admin/ad-analytics.js','utf8'),context);
   const api=vm.runInContext('AdminAdAnalytics',context),zero={impressions:0,clicks:0,visitors:0,ctr:0};
-  const data={start:"2026-11-01",end:"2026-11-20",started_at:1,traffic:"clean",summary:zero,raw:zero,classes:{automated:zero,internal:zero,unknown:zero},trend:[{day:"2026-11-20",...zero}],pages:[],ads:[{id:'a1',title:'<img onerror=alert(1)>',name:'广告',...zero}],details:[{ad_id:'a1',placement:'hero',page:'/index.html',...zero}],options:{ads:[{id:'a1',title:'<img onerror=alert(1)>',name:'广告'}],pages:{'/index.html':'首页'},placements:{hero:'顶部赞助商'}}};
+  const data={start:"2026-11-01",end:"2026-11-20",started_at:1,traffic:"clean",summary:zero,raw:zero,classes:{automated:zero,internal:zero,unknown:zero},trend:[{day:"2026-11-20",...zero}],pages:[],ads:[{id:'a1',title:'<img onerror=alert(1)>',name:'广告',...zero}],details:[{ad_id:'a1',placement:'hero',page:'/index.html',...zero},{ad_id:'a1',placement:'dock',page:'/index.html',...zero}],options:{ads:[{id:'a1',title:'<img onerror=alert(1)>',name:'广告'}],pages:{'/index.html':'首页'},placements:{hero:'顶部赞助商'}}};
   const html=api.render(data);
   assert.match(html,/&lt;img onerror/);assert.doesNotMatch(html,/<img onerror/);
-  assert.match(html,/页面 × 位置 × 广告明细/);assert.match(html,/\/index.html/);assert.match(html,/顶部赞助商/);assert.match(html,/不回填历史/);
+  assert.match(html,/页面 × 位置 × 广告明细/);assert.match(html,/\/index.html/);assert.match(html,/顶部赞助商/);assert.match(html,/<td>dock<\/td>/);assert.match(html,/不回填历史/);
 });

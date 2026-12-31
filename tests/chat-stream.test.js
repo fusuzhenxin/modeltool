@@ -10,7 +10,7 @@ function api(fetch) {
 }
 const options = { baseUrl: "https://upstream.invalid/v1", apiKey: "fixture-key", model: "fixture-model", system: "test", user: "test", long: true };
 
-test("单次输出设为无上限时不发送长度参数，自定义值可覆盖模型默认预算", async () => {
+test("无上限时兼容接口省略长度，Messages 保留必填预算，自定义值可覆盖模型默认预算", async () => {
   for (const [limit, extras] of [[0, {}], [0, {long:false}], [0, {bare:true}], [0, {baseUrl:"https://api.anthropic.com/v1/messages"}], [16384, {long:false}]]) {
     const sent = [];
     const instance = api(async (_, request) => {
@@ -20,7 +20,9 @@ test("单次输出设为无上限时不发送长度参数，自定义值可覆�
     instance.outputTokenLimit = limit;
     assert.equal(await instance.complete({...options,model:"gpt-6-astra",...extras}),"A");
     assert.equal(sent.length,1);
-    if (limit === 0) {
+    if (extras.baseUrl?.endsWith("/messages")) {
+      assert.equal(sent[0].max_tokens,8192);
+    } else if (limit === 0) {
       assert.equal(Object.hasOwn(sent[0],"max_tokens"),false);
       assert.equal(Object.hasOwn(sent[0],"max_completion_tokens"),false);
     } else assert.equal(sent[0].max_tokens,limit);
@@ -51,8 +53,31 @@ test("Claude 两种协议的答题默认预留推理额度，并保留显式配�
       instance.outputTokenLimit = limit;
       assert.equal(await instance.complete({...options, baseUrl, model:"claude-sonnet-5", long:false}), "A");
       assert.equal(sent.length, 1);
-      assert.equal(sent[0].max_tokens, limit === 0 ? undefined : limit ?? 4096);
+      assert.equal(sent[0].max_tokens, limit === 0 && !baseUrl.endsWith("/messages") ? undefined : limit || 4096);
     }
+  }
+});
+
+test("自动和手动协议在转发地址、请求结构与解析响应时保持一致", async () => {
+  for (const [baseUrl, protocol, expected] of [
+    ["https://api.anthropic.com", "auto", "https://api.anthropic.com/v1/messages"],
+    ["https://relay.example/v1/messages/", "auto", "https://relay.example/v1/messages"],
+    ["https://relay.example/v1", "anthropic", "https://relay.example/v1/messages"],
+    ["https://relay.example/prefix/v1/chat/completions", "anthropic", "https://relay.example/prefix/v1/messages"],
+    ["https://relay.example/v1/messages", "openai", "https://relay.example/v1/chat/completions"],
+    ["https://notanthropic.com", "auto", "https://notanthropic.com/v1/chat/completions"],
+    ["https://relay.example/v1", "auto", "https://relay.example/v1/chat/completions"]
+  ]) {
+    const native = expected.endsWith("/messages");
+    let sent;
+    const instance = api(async (_, request) => {
+      sent = JSON.parse(request.body);
+      return Response.json(native ? {content:[{type:"text",text:"A"}]} : {choices:[{message:{content:"A"}}]});
+    });
+    assert.equal(await instance.complete({...options,baseUrl,protocol,model:"claude-test",long:false}),"A");
+    assert.equal(sent.baseUrl, expected);
+    assert.equal(sent.payload.system, native ? options.system : undefined);
+    assert.equal(sent.payload.messages[0].role, native ? "user" : "system");
   }
 });
 

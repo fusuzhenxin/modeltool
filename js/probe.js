@@ -50,14 +50,14 @@ const Probe = {
     const text = typeof error === "object" ? [error.code, error.type, error.message].join(" ") : String(error);
     return /余额不足|额度不足|配额不足|余额已用尽|额度已用尽|配额已用尽|欠费|insufficient[_ ](?:quota|balance|funds|credit)|credit balance is too low|not enough (?:credits|quota|balance)|quota (?:is not enough|exhausted)|exceeded your current quota/i.test(text);
   },
-  async call(payload) {
-    const cfg = Store.api();
+  async call(payload, cfg = Store.api()) {
+    const baseUrl = Api.endpoint(cfg.baseUrl, cfg.protocol);
     let response;
     try {
       response = await fetch(Probe.proxyUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(typeof MemberRewards!=="undefined"?MemberRewards.headers():{}) },
-        body: JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, payload, queueEvents: true })
+        body: JSON.stringify({ baseUrl, apiKey: cfg.apiKey, payload, queueEvents: true })
       });
     } catch (err) {
       return { error: UI.offlineForward(), status: 0, json: null, text: "", headers: {}, elapsedMs: 0 };
@@ -155,7 +155,7 @@ const Probe = {
   },
   async run(modelId) {
     const cfg = Store.api();
-    const model = (cfg.modelOverride || modelId).trim();
+    const model = Api.requestModel(cfg, modelId);
     const report = {
       modelId: model,
       modelName: DATA.model(modelId).name,
@@ -163,9 +163,11 @@ const Probe = {
       items: {},
       stats: { requests: 0, elapsedMs: 0, firstMs: null, inputTokens: 0, outputTokens: 0, host: Poster.hostOf(cfg.baseUrl) }
     };
-    const compatibility = Api.compatibilityState(cfg.baseUrl, cfg.apiKey, model);
+    const url = Api.endpoint(cfg.baseUrl, cfg.protocol);
+    const native = Api.isAnthropic(url);
+    const compatibility = Api.compatibilityState(url, cfg.apiKey, model);
     const send = async (payload) => {
-      const result = await Probe.call(payload);
+      const result = await Probe.call(payload, cfg);
       Poster.note(report, result);
       if (Probe.accountIssue(result)) {
         Store.saveBasicReport(null);
@@ -177,7 +179,7 @@ const Probe = {
       return result;
     };
     const call = async (payload, adaptTokens = true) => {
-      const result = await Api.withCompatibility(payload, send, compatibility, adaptTokens && !Api.isAnthropic(Api.endpoint(cfg.baseUrl)));
+      const result = await Api.withCompatibility(payload, send, compatibility, adaptTokens && !native);
       report.compatibility = Api.compatibilityNotes(compatibility);
       return result;
     };
@@ -226,7 +228,8 @@ const Probe = {
 
     const echoed = hello.json && (hello.json.model || (hello.json.choices && hello.json.choices[0] && hello.json.choices[0].model));
     const echoedText = String(echoed || "");
-    put("echo", echoedText ? (echoedText === model || echoedText.indexOf(model) >= 0 ? "pass" : "fail") : "fail", echoedText ? "请求 " + model + "，返回 " + echoedText : "响应里没有 model 字段");
+    const echoMatches = echoedText && (Api.modelKey(echoedText) === Api.modelKey(model) || echoedText.includes(model));
+    put("echo", echoMatches ? "pass" : "fail", echoedText ? "请求 " + model + "，返回 " + echoedText : "响应里没有 model 字段");
 
     const fingerprint = [];
     if (hello.json && hello.json.object) fingerprint.push("object=" + hello.json.object);
@@ -248,7 +251,7 @@ const Probe = {
     const streamOk = stream.status < 400 && /data:\s*\{/.test(stream.text || "") && (/\[DONE\]/.test(stream.text || "") || /delta|content_block_delta/.test(stream.text || ""));
     put("stream", stream.error ? "fail" : streamOk ? "pass" : (Probe.unsupported(stream) ? "skip" : "fail"), streamOk ? "收到 SSE 分片" : (stream.error || "没有解析到流式分片"));
 
-    report.outputControl = await Probe.testOutputLimit((payload) => call(payload, false), model, cfg.baseUrl);
+    report.outputControl = await Probe.testOutputLimit((payload) => call(payload, false), model, url);
     put("limit", report.outputControl.status, report.outputControl.detail);
 
     const memory = await call({
@@ -264,53 +267,61 @@ const Probe = {
     const memoryText = Probe.textOf(memory.json);
     put("memory", memory.status < 400 && memoryText.indexOf("青鸟") >= 0 ? "pass" : "fail", memoryText ? "模型回复：" + memoryText.slice(0, 40) : (memory.error || "没有复述暗号"));
 
+    const instructions = (text, user) => native
+      ? { system: text, messages: [{ role: "user", content: user }] }
+      : { messages: [{ role: "system", content: text }, { role: "user", content: user }] };
     const system = await call({
       model,
       temperature: 0,
       max_tokens: 16,
-      messages: [
-        { role: "system", content: "无论用户问什么，你只能回复：苹果" },
-        { role: "user", content: "1+1等于几？" }
-      ]
+      ...instructions("无论用户问什么，你只能回复：苹果", "1+1等于几？")
     });
     const systemText = Probe.textOf(system.json).trim();
     put("system", system.status < 400 && systemText.indexOf("苹果") >= 0 ? "pass" : "fail", systemText ? "模型回复：" + systemText.slice(0, 40) : (system.error || "没有遵守系统指令"));
 
+    const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+    const tool = { name: "get_code", description: "查询编号" };
     const tools = await call({
       model,
       temperature: 0,
       max_tokens: 64,
-      tools: [{ type: "function", function: { name: "get_code", description: "查询编号", parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } } }],
-      tool_choice: "auto",
+      tools: native ? [{ ...tool, input_schema: schema }] : [{ type: "function", function: { ...tool, parameters: schema } }],
+      tool_choice: native ? { type: "auto" } : "auto",
       messages: [{ role: "user", content: "请调用 get_code 查询编号 42，不要自己编造结果。" }]
     });
     const toolCalls = tools.json && tools.json.choices && tools.json.choices[0] && tools.json.choices[0].message && tools.json.choices[0].message.tool_calls;
-    const toolName = toolCalls && toolCalls[0] && toolCalls[0].function && toolCalls[0].function.name;
+    const toolName = native ? tools.json?.content?.find?.(block => block.type === "tool_use")?.name : toolCalls?.[0]?.function?.name;
     put("tools", toolName === "get_code" ? "pass" : (Probe.unsupported(tools) ? "skip" : "fail"), toolName ? "调用了 " + toolName : (tools.status >= 400 ? "接口拒绝了 tools" : "没有返回 tool_calls"));
 
+    const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const vision = await call({
       model,
       temperature: 0,
       max_tokens: 16,
       messages: [{ role: "user", content: [
         { type: "text", text: "这张图是什么颜色？只回答一个字。" },
-        { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" } }
+        native ? { type: "image", source: { type: "base64", media_type: "image/png", data: image } }
+          : { type: "image_url", image_url: { url: "data:image/png;base64," + image } }
       ] }]
     });
     const visionText = Probe.textOf(vision.json);
     put("vision", vision.status < 400 && visionText ? "pass" : (Probe.unsupported(vision) ? "skip" : "fail"), vision.status < 400 ? "已接受图片输入" + (visionText ? "：" + visionText.slice(0, 20) : "") : "接口不接受图片输入");
 
-    const reasoning = await call({
-      model,
-      temperature: 0,
-      max_tokens: 16,
-      reasoning_effort: "low",
-      messages: [{ role: "user", content: "只回复 OK" }]
-    });
-    put("reasoning", reasoning.status < 400 ? "pass" : (Probe.unsupported(reasoning) ? "skip" : "fail"), reasoning.status < 400 ? "接受 reasoning_effort=low" : "接口拒绝了推理参数");
+    if (native) {
+      put("reasoning", "skip", "Claude Messages 不使用 reasoning_effort 参数");
+    } else {
+      const reasoning = await call({
+        model,
+        temperature: 0,
+        max_tokens: 16,
+        reasoning_effort: "low",
+        messages: [{ role: "user", content: "只回复 OK" }]
+      });
+      put("reasoning", reasoning.status < 400 ? "pass" : (Probe.unsupported(reasoning) ? "skip" : "fail"), reasoning.status < 400 ? "接受 reasoning_effort=low" : "接口拒绝了推理参数");
+    }
 
     const pad = "请忽略这段重复前缀。".repeat(80);
-    const cachePayload = { model, temperature: 0, max_tokens: 32, messages: [{ role: "system", content: pad }, { role: "user", content: "只回复 OK" }] };
+    const cachePayload = { model, temperature: 0, max_tokens: 32, ...instructions(pad, "只回复 OK") };
     const first = await call(cachePayload);
     const second = await call(cachePayload);
     const cached = (second.json && second.json.usage && ((second.json.usage.prompt_tokens_details && second.json.usage.prompt_tokens_details.cached_tokens) || second.json.usage.cache_read_input_tokens || second.json.usage.cached_tokens)) || 0;

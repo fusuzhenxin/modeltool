@@ -115,7 +115,7 @@ const Store = (() => {
     try { sessionStorage.removeItem(key); } catch (_) {}
   }
 
-  const emptyEndpoint = { baseUrl: "", apiKey: "", modelOverride: "" };
+  const emptyEndpoint = { baseUrl: "", apiKey: "", modelOverride: "", protocol: "auto", discoveredModels: [] };
   let endpoint = emptyEndpoint;
   let profiles = [];
   let activeId = "";
@@ -195,8 +195,13 @@ const Store = (() => {
     localStorage.removeItem(USER);
   }
 
-  function api() {
-    return { baseUrl: endpoint.baseUrl, apiKey: endpoint.apiKey, modelOverride: endpoint.modelOverride };
+  function api(cfg = endpoint) {
+    const { baseUrl, apiKey, modelOverride, protocol, discoveredModels } = cfg;
+    const mode = baseUrl && typeof Api !== "undefined" && Api.protocolHint && (!protocol || protocol === "auto")
+      ? Api.protocolHint(baseUrl, apiKey) : protocol;
+    return { baseUrl, apiKey, modelOverride,
+      ...(mode && mode !== "auto" ? { protocol: mode } : {}),
+      ...(discoveredModels?.length ? { discoveredModels: [...discoveredModels] } : {}) };
   }
 
   function bytesToB64(bytes) {
@@ -264,16 +269,18 @@ const Store = (() => {
 
   // Keep the list safe for rendering. Decrypt only the selected or explicitly tested key.
   function apiProfiles() {
-    return profiles.map(({ id, name, baseUrl, modelOverride }) =>
-      ({ id, name, baseUrl, modelOverride, active: id === activeId }));
+    return profiles.map(({ id, name, baseUrl, modelOverride, protocol, discoveredModels }) =>
+      ({ id, name, baseUrl, modelOverride, protocol: protocol || "auto",
+        discoveredModels: Array.isArray(discoveredModels) ? discoveredModels : [], active: id === activeId }));
   }
 
   async function readEndpoint(profile) {
     if (!profile) return emptyEndpoint;
-    const { baseUrl, modelOverride } = profile;
+    const { baseUrl, modelOverride, protocol, discoveredModels } = profile;
     try {
       const apiKey = await decryptText(profile.apiKey);
-      if (apiKey) return { baseUrl, apiKey, modelOverride };
+      if (apiKey) return { baseUrl, apiKey, modelOverride, protocol: protocol || "auto",
+        discoveredModels: Array.isArray(discoveredModels) ? discoveredModels : [] };
     } catch (_) { /* An unavailable browser key must not overwrite other profiles. */ }
     throw new Error("无法读取这套接口的密钥，请在接口设置中重新填写密钥。");
   }
@@ -304,15 +311,24 @@ const Store = (() => {
     endpoint = cfg;
   }
 
+  function normalizeModels(models) {
+    if (!Array.isArray(models)) return [];
+    return [...new Set(models.filter(id => typeof id === "string").map(id => id.trim())
+      .filter(id => id && id.length <= 150 && !/[\x00-\x1f]/.test(id)))].slice(0, 5000);
+  }
+
   async function resolveApi(cfg) {
     const baseUrl = String(cfg.baseUrl || "").trim();
     const modelOverride = String(cfg.modelOverride || "").trim();
+    const protocol = ["auto", "openai", "anthropic"].includes(cfg.protocol) ? cfg.protocol : "auto";
+    const discoveredModels = normalizeModels(cfg.discoveredModels);
     let apiKey = String(cfg.apiKey || "").trim();
     let url;
     try { url = new URL(baseUrl); } catch (_) { /* checked below */ }
     if (!url || !/^https?:\/\//i.test(baseUrl) || url.username || url.password) {
       throw new Error("请填写以 http:// 或 https:// 开头的有效接口地址，账号和密钥请勿放入地址中。");
     }
+    if (url.search || url.hash) throw new Error("接口地址不能带查询参数或锚点");
     if (!apiKey && cfg.id) {
       const previous = profiles.find(item => item.id === cfg.id);
       if (!previous || new URL(previous.baseUrl).origin !== url.origin) {
@@ -321,7 +337,7 @@ const Store = (() => {
       apiKey = (await readEndpoint(previous)).apiKey;
     }
     if (!apiKey) throw new Error("请填写密钥");
-    return { baseUrl, apiKey, modelOverride };
+    return api({ baseUrl, apiKey, modelOverride, protocol, discoveredModels });
   }
 
   async function saveApi(cfg) {
@@ -341,10 +357,25 @@ const Store = (() => {
     }
     const record = {
       id: id || crypto.randomUUID(), name, baseUrl: next.baseUrl, modelOverride: next.modelOverride,
+      protocol: next.protocol || "auto", discoveredModels: next.discoveredModels || [],
       apiKey: previous && !cfg.apiKey?.trim() ? previous.apiKey : await encryptText(next.apiKey)
     };
     const list = previous ? profiles.map(item => item.id === id ? record : item) : [...profiles, record];
     commitProfiles(list, record.id, next);
+  }
+
+  async function refreshModels(load) {
+    const current = endpoint;
+    const id = activeId;
+    if (!id || !current.apiKey) throw new Error("请先保存接口，再获取模型列表");
+    const result = await load(api());
+    if (activeId !== id || endpoint !== current) return null;
+    const discoveredModels = normalizeModels(result.models);
+    if (!discoveredModels.length) throw new Error("没有读取到可用模型");
+    const protocol = result.protocol || current.protocol || "auto";
+    const next = profiles.map(item => item.id === id ? { ...item, discoveredModels, protocol } : item);
+    commitProfiles(next, id, { ...endpoint, discoveredModels, protocol });
+    return result;
   }
 
   async function selectApi(id) {
@@ -369,16 +400,17 @@ const Store = (() => {
       const saved = JSON.parse(storedEndpoints);
       if (saved.v === 3) {
         if (!Array.isArray(saved.profiles) || saved.profiles.some(item => !item?.id || !item.name)) return;
-        profiles = saved.profiles;
+        profiles = saved.profiles.map(item => ({ ...item, protocol: item.protocol || "auto",
+          discoveredModels: normalizeModels(item.discoveredModels) }));
         activeId = saved.activeId;
       } else if (saved.v === 2) {
         // Reuse the original encrypted record. Upgrade on the first explicit change.
         const baseUrl = String(saved.baseUrl || "").trim();
         activeId = "original";
         profiles = [{ id: activeId, name: profileName(baseUrl), baseUrl,
-          modelOverride: String(saved.modelOverride || "").trim(), apiKey: saved.apiKey }];
+          modelOverride: String(saved.modelOverride || "").trim(), protocol: "auto", discoveredModels: [], apiKey: saved.apiKey }];
       } else {
-        await saveApi({ baseUrl: saved.baseUrl, apiKey: saved.apiKey, modelOverride: saved.modelOverride });
+        await saveApi({ baseUrl: saved.baseUrl, apiKey: saved.apiKey, modelOverride: saved.modelOverride, protocol: "auto" });
         // Also upgrade the original plaintext slot to the format an old page understands.
         const { baseUrl, apiKey, modelOverride } = profiles[0];
         localStorage.setItem(LEGACY_APIKEY, JSON.stringify({ v: 2, baseUrl, apiKey, modelOverride }));
@@ -646,5 +678,5 @@ const Store = (() => {
     };
   }
 
-  return { init, save, volatileTasks, user, setUser, logout, api, apiCurrent, apiProfiles, resolveApi, saveApi, selectApi, removeApi, tasks, task, addTask, startPending, finish, stop, remove, saveCursor, recalc, reset, candyStats, basicReport, saveBasicReport, latestDone, get: () => state };
+  return { init, save, volatileTasks, user, setUser, logout, api, apiCurrent, apiProfiles, resolveApi, saveApi, refreshModels, selectApi, removeApi, tasks, task, addTask, startPending, finish, stop, remove, saveCursor, recalc, reset, candyStats, basicReport, saveBasicReport, latestDone, get: () => state };
 })();

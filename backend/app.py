@@ -19,7 +19,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from PIL import Image, UnidentifiedImageError
 
 from .core import Database, ROOT, day, digest, ident, now, password_hash, password_ok, public_report, safe_station
-from .models import Ad, Announcement, Credentials, ModelDiscovery, PasswordChange, Review, Run, Schedule, ScheduleBatch, Settings, Setup, Station, StationOrder
+from .models import Ad, Announcement, Credentials, ModelDiscovery, PasswordChange, PublicModelDiscovery, Review, Run, Schedule, ScheduleBatch, Settings, Setup, Station, StationOrder
 from .worker import enqueue, validate_run
 from . import advertising, ad_analytics, sponsors, mailing, station_traffic, indexing, lottery, trace_shares
 
@@ -537,6 +537,29 @@ def create_app(data_dir=None, *, member_mail_sender=None):
         data["version"] = (previous or {}).get("version", 1) + int(bool(previous) and any(data.get(k) != previous.get(k) for k in fields))
         return data
 
+    @app.post("/api/models/discover")
+    async def discover_public_models(spec: PublicModelDiscovery, request: Request):
+        """Read a user's upstream model catalog without generating a completion."""
+        address = request.client.host if request.client else "unknown"
+        bucket = getattr(app.state, "model_discovery_limits", None)
+        if bucket is None:
+            bucket = app.state.model_discovery_limits = {}
+        current = now()
+        recent = [at for at in bucket.get(address, []) if at > current - 600]
+        if len(recent) >= 8:
+            raise HTTPException(429, "模型列表获取过于频繁，请稍后再试")
+        recent.append(current)
+        bucket[address] = recent
+        from .catalog import discover
+        try:
+            return await run_in_threadpool(discover, spec.base_url, spec.protocol, spec.api_key)
+        except TimeoutError:
+            raise HTTPException(504, "读取模型列表超时，请稍后重试或手动填写模型 ID") from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except Exception:
+            raise HTTPException(502, "无法读取模型列表，请检查公网地址、网络和密钥，或手动填写模型 ID") from None
+
     from .bulk import register_bulk
     register_bulk(app, db, session, prepare_schedule)
 
@@ -606,7 +629,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
             if kind == "stations":
                 data["domain"] = urlsplit(data["base_url"]).netloc.lower()
                 if previous and data["domain"] != previous["domain"]:
-                    has_history = con.execute("SELECT 1 FROM jobs WHERE station_id=? LIMIT 1", (key,)).fetchone() or any(r["station_id"] == key for r in db.list("reports", con))
+                    has_history = con.execute("SELECT 1 FROM jobs WHERE station_id=? LIMIT 1", (key,)).fetchone() or con.execute("SELECT 1 FROM report_summaries WHERE json_extract(data,'$.station_id')=? LIMIT 1", (key,)).fetchone()
                     if has_history:
                         raise HTTPException(409, "已有检测历史的站点不能更换域名，请为新域名添加独立中转站")
                 duplicate = [r for r in db.list(kind, con) if r["domain"] == data["domain"] and r["id"] != key]
@@ -650,7 +673,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
                 advertising.record_event(db, key, ad, None, user["username"], con, "deleted")
             if kind == "stations":
                 in_use = con.execute("SELECT 1 FROM jobs WHERE station_id=? AND status IN ('queued','running')", (key,)).fetchone()
-                has_reports = any(r["station_id"] == key for r in db.list("reports", con))
+                has_reports = con.execute("SELECT 1 FROM report_summaries WHERE json_extract(data,'$.station_id')=? LIMIT 1", (key,)).fetchone()
                 has_plans = any(r["station_id"] == key for r in db.list("schedules", con))
                 if in_use or has_reports or has_plans:
                     raise HTTPException(409, "该站点有关联任务、计划或报告，请改为隐藏/暂停，保留历史记录")
@@ -770,7 +793,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
     @app.get("/admin/{path:path}", include_in_schema=False)
     def admin(path: str = ""):
         name = path or "index.html"
-        if name not in ("index.html", "admin.css", "admin.js", "test-usage.js", "share-stats.js", "share-stats.css", "select.js", "models.js", "keys.js", "schedules.js", "executions.js", "bulk.js", "ads.js", "ad-ops.js", "ad-analytics.js", "sponsors.js", "applications.js", "mail.js", "station-traffic.js", "station-traffic.css", "announcements.js", "announcements.css", "members.js", "members.css", "lottery.js", "lottery.css"):
+        if name not in ("index.html", "admin.css", "admin.js", "test-usage.js", "share-stats.js", "share-stats.css", "select.js", "models.js", "keys.js", "schedules.js", "executions.js", "bulk.js", "ads.js", "ad-ops.js", "ad-analytics.js", "sponsors.js", "applications.js", "mail.js", "station-traffic.js", "station-traffic.css", "announcements.js", "announcements.css", "members.js", "members.css", "point-codes.js", "point-codes.css", "lottery.js", "lottery.css"):
             raise HTTPException(404)
         return FileResponse(ROOT / "admin" / name)
 

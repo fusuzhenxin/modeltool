@@ -302,6 +302,22 @@ const Trace = (() => {
       : name;
   }
 
+  function modelChip(id, name = id, deferIcon = false) {
+    const key = String(id || name || "").split("/").pop();
+    const attr = deferIcon ? ` data-trace-icon="${UI.esc(key)}"` : "";
+    const mark = deferIcon ? "" : UI.modelMark?.(DATA.model(key)) || "";
+    return `<span class="model-chip trace-model-chip"${attr}>${mark}<span>${modelLabel(name || key, key)}</span></span>`;
+  }
+
+  // Only the first five candidates are visible when a report opens.
+  globalThis.document?.addEventListener?.("toggle", ({ target }) => {
+    if (!target.open || !target.classList.contains("trace-more")) return;
+    target.querySelectorAll("[data-trace-icon]").forEach(chip => {
+      chip.insertAdjacentHTML("afterbegin", UI.modelMark(DATA.model(chip.dataset.traceIcon)));
+      delete chip.dataset.traceIcon;
+    });
+  }, true);
+
   function referenceInfo() {
     return { models: loadedBank?.models || [], builtAt: String(loadedBank?.built_at || "").slice(0, 10), notice: bankNotice(),
       downloadMB: loadedBank?.detector_bytes ? (loadedBank.detector_bytes / 1000000).toFixed(1) : "—",
@@ -332,7 +348,7 @@ const Trace = (() => {
 
   function saveHistory(payload, baseUrl) {
     const id = Date.now() + "-" + crypto.randomUUID();
-    const fields = ["engine", "method", "at", "claimed", "known", "baseline_model", "coverage", "reference_only",
+    const fields = ["engine", "method", "at", "claimed", "requested_model", "known", "baseline_model", "coverage", "reference_only",
       "prediction", "prediction_name", "probability", "family_prediction_name", "family_probability", "decision",
       "used_outputs", "target_outputs", "model_count", "built_at", "cached_bank", "source_revision", "reference_model", "split_half_jsd",
       "unknown_probability", "runner_up_probability"];
@@ -397,7 +413,7 @@ const Trace = (() => {
     const resultRows = payload.results.map((item, index) => `
       <tr class="${index === 0 ? "winner" : ""}">
         <td>${index + 1}</td>
-        <td><strong>${modelLabel(item.display_name, item.model || item.display_name)}</strong></td>
+        <td>${modelChip(item.model || item.display_name, item.display_name, index >= 5)}</td>
         <td>${UI.esc(item.family_name)}</td>
         <td><div class="trace-prob"><i><span style="width:${Math.max(0, item.probability * 100)}%"></span></i><b>${percent(item.probability)}</b></div></td>
       </tr>`);
@@ -421,7 +437,7 @@ const Trace = (() => {
           <div><span>${payload.decision === "reject" ? "未匹配 · 仅列最近候选" : "最接近的模型"}</span><strong>${UI.esc(payload.prediction_name)} · ${percent(payload.probability)}</strong></div>
           <div><span>家族</span><strong>${UI.esc(payload.family_prediction_name)} · ${percent(payload.family_probability)}</strong></div>
         </div>
-        <p class="trace-note">${payload.method === "manual" ? "你填写的" : "标注的"}模型 ID：${UI.esc(payload.claimed || "未填写")}。有效回答 ${payload.used_outputs}/3。${UI.esc(limit)}</p>
+        <p class="trace-note">${payload.method === "manual" ? "你填写的" : "标注的"}模型 ID：${UI.esc(payload.claimed || "未填写")}。${payload.requested_model && payload.requested_model !== payload.claimed ? `实际请求 ID：${UI.esc(payload.requested_model)}。` : ""}有效回答 ${payload.used_outputs}/3。${UI.esc(limit)}</p>
         ${explanation ? `<p class="trace-note">${UI.esc(explanation)}</p>` : ""}
         ${payload.errors && payload.errors.length ? `<p class="trace-note">有 ${payload.errors.length} 次没有计入：${UI.esc(payload.errors[0])}</p>` : ""}
         ${payload.omittedCount ? `<p class="trace-note">有 ${UI.esc(payload.omittedCount)} 次回答未计入本次检测。</p>` : ""}
@@ -439,7 +455,7 @@ const Trace = (() => {
       </article>`;
   }
 
-  async function run(modelId, onProgress) {
+  async function run(modelId, onProgress, signal) {
     const cfg = Store.api();
     const claimed = (cfg.modelOverride || modelId || "").trim();
     const bank = await loadBank(true);
@@ -456,26 +472,45 @@ const Trace = (() => {
     }
     // Keep this pair together even if a newer version arrives during API calls.
     const detector = await loadDetector(bank);
+    let requested = Api.requestModel(cfg, claimed);
     const challenges = generateChallenges(6);
     const outputs = [];
     const attempts = [];
     const errors = [];
     const target = 3;
+    let requestCount = 0;
+    const samples = () => attempts.filter(item => item.accepted).map(item => item.parsed_numbers);
     for (let index = 0; index < challenges.length && outputs.length < target; index += 1) {
       const challenge = challenges[index];
-      if (onProgress) onProgress({ index, total: challenges.length, valid: outputs.length, target, state: "请求中" });
+      signal?.throwIfAborted();
+      onProgress?.({ index, total: challenges.length, valid: outputs.length, target,
+        state: "连接中", model: requested, samples: samples(), requests: requestCount,
+        retrying: attempts.length > outputs.length });
       try {
         const text = await Api.complete({
           baseUrl: cfg.baseUrl,
           apiKey: cfg.apiKey,
-          model: claimed,
+          model: requested,
+          protocol: cfg.protocol,
           user: challenge.prompt,
           testKind: "fingerprint",
           remaining: target - outputs.length,
           bare: true,
           long: true,
-          requireComplete: true
+          requireComplete: true,
+          signal,
+          onRequest: () => {
+            requestCount += 1;
+            onProgress?.({ index, total: challenges.length, valid: outputs.length,
+              target, state: "请求中", model: requested, samples: samples(), requests: requestCount,
+              retrying: attempts.length > outputs.length });
+          },
+          onProgress: ({ chars }) => {
+            if (chars > 0) onProgress?.({ index, total: challenges.length, valid: outputs.length,
+              target, state: "接收中", chars, requests: requestCount });
+          }
         });
+        signal?.throwIfAborted();
         const numbers = parseNumbers(text);
         const minimum = minimumCount(challenge.expected_count);
         const accepted = numbers.length >= minimum;
@@ -483,20 +518,33 @@ const Trace = (() => {
         if (accepted) outputs.push({ text, expected_count: challenge.expected_count });
         else errors.push("第 " + (index + 1) + " 次只有 " + numbers.length + " 个有效数字，需要至少 " + minimum + " 个");
       } catch (error) {
+        signal?.throwIfAborted();
         if (error?.code === "site_queue") throw error;
+        if (error?.code === "model_unsupported") {
+          // Only the first rejection may change spelling. Keep it within the six-request budget.
+          const alternate = index === 0 && Api.alternateModel(cfg, requested, error);
+          if (alternate) {
+            requested = alternate;
+            continue;
+          }
+          if (!outputs.length) throw error;
+          errors.push("第 " + (index + 1) + " 次：" + error.message);
+          break;
+        }
         const message = error && error.message ? error.message : "请求失败";
         errors.push("第 " + (index + 1) + " 次：" + message);
         attempts.push({ index: attempts.length, parsed_numbers: 0, minimum_numbers: minimumCount(challenge.expected_count), accepted: false });
       }
-      if (onProgress) onProgress({ index, total: challenges.length, valid: outputs.length, target, state: "已收到" });
     }
     if (!outputs.length) throw new Error(errors[0] || "没有获得可分析的数字序列");
+    onProgress?.({ valid: outputs.length, target, state: "正在比对指纹", samples: samples(), requests: requestCount });
     const payload = await makePayload(outputs, bank, claimed, "api", detector);
+    payload.requested_model = requested;
     payload.errors = errors;
     payload.diagnostics = attempts;
     remember(payload, cfg.baseUrl);
     return payload;
   }
 
-  return { generateChallenges, parseNumbers, analyze, loadBank, baselineId, isTokenReference, models, modelLabel, recentGroups, referenceInfo, resultHtml, remembered, clearResult, run, minimumCount, manual, manualHtml, bindManual, resetManual, analyzeManual, historyRecords, historyResult, historyLimit };
+  return { generateChallenges, parseNumbers, analyze, loadBank, baselineId, isTokenReference, models, modelLabel, modelChip, recentGroups, referenceInfo, resultHtml, remembered, clearResult, run, minimumCount, manual, manualHtml, bindManual, resetManual, analyzeManual, historyRecords, historyResult, historyLimit };
 })();

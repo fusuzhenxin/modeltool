@@ -353,6 +353,21 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(self.post("stations/discover-models", {"base_url": "https://other.example/v1", "station_id": station["id"]}).status_code, 422)
             self.assertEqual(len(calls), 2)
         self.assertEqual(self.db.list("reports"), [])
+
+    def test_public_model_discovery_uses_catalog_without_saving_credentials(self):
+        calls = []
+        def catalog(url, headers, timeout):
+            calls.append((url, headers))
+            return {"data": [{"id": "claude-test"}, {"id": "gpt-test"}]}
+        with patch("backend.catalog.get_json", side_effect=catalog):
+            response = self.client.post('/api/models/discover', json={
+                'base_url': 'https://catalog.example/v1', 'protocol': 'anthropic', 'api_key': 'sk-public-test'
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'models': ['claude-test', 'gpt-test'], 'has_more': False})
+        self.assertEqual(calls[0][1]['x-api-key'], 'sk-public-test')
+        self.assertEqual(self.db.list('stations'), [])
+        self.assertNotIn('sk-public-test', response.text)
         with self.db.connect() as con:
             self.assertEqual(con.execute("SELECT COUNT(*) FROM usage").fetchone()[0], 0)
 

@@ -144,3 +144,57 @@ class StationTrafficTests(unittest.TestCase):
         with self.db.connect() as con:
             self.assertEqual(con.execute("SELECT count(*) FROM ad_traffic").fetchone()[0], 0)
             self.assertEqual(con.execute("SELECT count(*) FROM station_traffic").fetchone()[0], 0)
+
+    def test_legacy_backfill_covering_index_and_cache_invalidation(self):
+        from datetime import datetime
+        from unittest.mock import patch
+        from backend.core import Database, TZ
+        from backend import station_traffic
+        with tempfile.TemporaryDirectory() as directory:
+            raw_db = Database(directory)
+            base_at = now() - 3600
+            today = datetime.fromtimestamp(base_at + 3600, TZ).date().isoformat()
+            with raw_db.connect(write=True) as con:
+                con.executescript("""
+                    CREATE TABLE station_traffic_meta(id INTEGER PRIMARY KEY CHECK(id=1),started REAL NOT NULL);
+                    CREATE TABLE station_traffic(
+                        at REAL NOT NULL,day TEXT NOT NULL,station_id TEXT NOT NULL,station_name TEXT NOT NULL,domain TEXT NOT NULL,
+                        placement TEXT NOT NULL,page TEXT NOT NULL,kind TEXT NOT NULL,visitor TEXT NOT NULL,view_id TEXT NOT NULL,
+                        traffic TEXT NOT NULL,reason TEXT NOT NULL,
+                        PRIMARY KEY(visitor,view_id,station_id,placement,page,kind));
+                    CREATE INDEX station_traffic_report ON station_traffic(day,station_id,page,placement,traffic);
+                """)
+                con.execute("INSERT INTO station_traffic_meta VALUES(1,?)", (base_at,))
+                con.executemany("INSERT INTO station_traffic VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", [
+                    (base_at + 100, today, "st1", "新站名", "new.example", "daily_card", "daily", "impression", "u1", "v1", "clean", "rule"),
+                    (base_at + 10, today, "st1", "旧站名", "old.example", "daily_card", "daily", "outbound", "u1", "v1", "clean", "rule"),
+                    (base_at + 20, today, "st1", "旧站名", "old.example", "daily_card", "daily", "profile", "u2", "v2", "clean", "rule"),
+                ])
+            upgraded_db = create_app(directory).state.db
+            with upgraded_db.connect() as con:
+                plan = " | ".join(r["detail"] for r in con.execute(
+                    "EXPLAIN QUERY PLAN " + station_traffic._VISITOR_SQL.format(filters=" AND page=?"),
+                    ("2026-01-01", "daily"),
+                ))
+            self.assertIn("COVERING INDEX station_traffic_cover", plan)
+            self.assertNotIn("TEMP B-TREE", plan)
+            with patch("backend.station_traffic._compute_report", wraps=station_traffic._compute_report) as spy:
+                first = station_traffic.report(upgraded_db)
+                second = station_traffic.report(upgraded_db)
+                self.assertEqual(first, second)
+                self.assertEqual(spy.call_count, 1)
+                self.assertEqual(first["summary"]["impressions"], 1)
+                self.assertEqual(first["summary"]["outbound"], 1)
+                self.assertEqual(first["summary"]["profile"], 1)
+                self.assertEqual(first["summary"]["visitors"], 1)
+                self.assertEqual(first["summary"]["outbound_visitors"], 1)
+                self.assertEqual(first["options"]["stations"][0]["name"], "新站名")
+                with upgraded_db.connect(write=True) as con:
+                    con.execute("INSERT OR IGNORE INTO station_traffic VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (base_at + 100, today, "st1", "新站名", "new.example", "daily_card", "daily", "impression", "u1", "v1", "clean", "rule"))
+                    con.execute("INSERT OR IGNORE INTO station_traffic VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (base_at + 200, today, "st1", "新站名", "new.example", "daily_card", "daily", "impression", "u3", "v3", "clean", "rule"))
+                third = station_traffic.report(upgraded_db)
+                self.assertEqual(third["summary"]["impressions"], 2)
+                self.assertEqual(third["summary"]["visitors"], 2)
+                self.assertEqual(spy.call_count, 2)

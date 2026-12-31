@@ -358,3 +358,13 @@
 
 
 
+.mc-point-code{background:linear-gradient(135deg,var(--mc-surface),#f5f8ff)}
+.mc-point-code h2{display:flex;align-items:center;gap:8px}
+.mc-point-code h2 svg{width:20px;height:20px;color:#6a88e4}
+.mc-point-code>form{max-width:620px}
+.mc-point-code label{display:block;font-size:12px;margin:16px 0 9px}
+.mc-point-code-row{display:flex;gap:10px}
+.mc-point-code-row input{min-width:0;flex:1;font:inherit;font-size:12px;padding:12px;border:1px solid var(--mc-line);border-radius:8px;background:var(--bg);color:var(--ink);text-transform:uppercase}
+.mc-point-code-status{font-size:12px;color:var(--mc-muted);min-height:18px;margin:9px 0 0}
+.mc-point-code-status.is-error{color:#cf5b5b}
+@media(max-width:720px){.mc-point-code-row{flex-wrap:wrap}.mc-point-code-row input,.mc-point-code-row .mc-btn{width:100%;flex:auto}}

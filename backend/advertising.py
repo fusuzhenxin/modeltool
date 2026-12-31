@@ -1,6 +1,7 @@
 """Advertisement inventory, pricing and private booking operations."""
 from __future__ import annotations
 
+import json
 import math
 from datetime import datetime, timedelta
 
@@ -151,9 +152,9 @@ def register(app, db, session):
         with db.connect() as con:
             configs, rows = slots(db, con), db.list("ads", con)
             audit = [dict(r) for r in con.execute("SELECT at,actor,action,target FROM audit WHERE action LIKE '%_ads' OR action='updated_ad_prices' ORDER BY id DESC LIMIT 50")]
-            events = db.list("ad_events", con)[:50]
+            events = [dict(json.loads(r["data"]), id=r["id"]) for r in con.execute("SELECT id,data FROM entities WHERE kind='ad_events' ORDER BY updated DESC LIMIT 50")]
             traffic_totals = {r["ad_id"]: {"impressions": r["impressions"], "clicks": r["clicks"]}
-                              for r in con.execute("SELECT ad_id,SUM(kind='impression') impressions,SUM(kind='click') clicks FROM ad_traffic GROUP BY ad_id")}
+                              for r in con.execute("SELECT ad_id,impressions,clicks FROM ad_traffic_ads")}
         current = now()
         physical = [s for s in configs if s["key"] in SLOTS]
         packages = [s for s in configs if s["key"] in PACKAGES]

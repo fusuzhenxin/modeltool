@@ -243,12 +243,28 @@ function bindTraceRecent() {
   });
 }
 
-function modelOptions(models = DATA.models) {
+function selectedModelData(id) {
+  const model = DATA.model(id);
+  // A relay ID may also be a legacy alias in the built-in catalog.
+  return model.id !== id && Store.api().discoveredModels?.includes(id)
+    ? { id, name: id, short: id[0].toUpperCase(), color: "#64748b" } : model;
+}
+function modelOptions(models = DATA.models, compact = false) {
   return models.map((model) => ({
     value: model.id,
-    label: model.name + " · " + model.id,
+    label: compact && model.name === model.id ? model.id : model.name + " · " + model.id,
     icon: UI.modelMark(model)
   }));
+}
+function testModelField(id, fetchedFirst = false) {
+  const catalog = new Map(DATA.models.map(m => [m.id, m]));
+  const ids = sortedRelayModels(Store.api().discoveredModels || []);
+  const ordered = new Set(fetchedFirst ? [...ids, ...catalog.keys()] : [...catalog.keys(), ...ids]);
+  if (!ordered.has(Form.get(id))) Form.set(id, defaultModelId());
+  const models = Array.from(ordered, value => catalog.get(value) ||
+    { id: value, name: value, short: value[0].toUpperCase(), color: "#64748b" });
+  const control = `<div class="model-field-control">${UI.select(id, Form.get(id), modelOptions(models, true))}<button type="button" class="btn btn-ghost btn-sm fetch-models" data-action="fetch-models" data-field="${id}">${UI.icon("refresh")}<span>获取模型</span></button></div>`;
+  return UI.field("选择模型", control);
 }
 function kindIcon(kind) {
   return { ability: "doc", logic: "chat", code: "code", qa: "doc", candy: "candy", pelican: "car", detect: "shield" }[kind] || "doc";
@@ -312,8 +328,8 @@ function cyclingRecordType(task) {
 function createLiveTask(kind, opts) {
   if (!ensureApi()) return null;
   const cfg = Store.api();
-  const model = DATA.model(opts.modelId);
-  const requested = (cfg.modelOverride || model.id).trim();
+  const model = selectedModelData(opts.modelId);
+  const requested = Api.requestModel(cfg, model.id);
   const pelican = kind === "pelican";
   const mode = pelican ? cyclingTest(opts.variant, opts.artSubject) : null;
   let name = DATA.kinds[kind].label + "-" + UI.diffLabel(opts.difficulty || "medium");
@@ -1082,7 +1098,7 @@ const Pages = {
             <h3>${UI.esc(info.title)}</h3>
             <p>${UI.esc(side)}</p>
             <div class="suite-box">
-              ${UI.field("选择模型", UI.select("detect-model", Form.get("detect-model"), modelOptions()))}
+              ${testModelField("detect-model")}
               ${activeSuiteTask() ? "" : `<div class="suite-counts">
                 ${UI.field("基础每项", UI.select("detect-count", Form.get("detect-count"), QUESTION_COUNTS))}
                 ${UI.field("糖果题量", UI.select("detect-candy-count", Form.get("detect-candy-count"), QUESTION_COUNTS))}
@@ -1166,9 +1182,9 @@ const Pages = {
       ${!report ? entryInvite() : ""}
       <article class="panel">
         <div class="panel-bd">
-          <div class="form-row" style="grid-template-columns: 1.4fr auto">
-            ${UI.field("选择模型", UI.select("basic-model", Form.get("basic-model"), modelOptions()))}
-            <div class="field"><span>&nbsp;</span><button class="btn btn-primary" type="button" data-action="start-basic-probe">${UI.icon("play")} 开始测试</button></div>
+          <div class="form-row relay-fields">
+            ${testModelField("basic-model")}
+            <button class="btn btn-primary" type="button" data-action="start-basic-probe">${UI.icon("play")} 开始测试</button>
           </div>
           ${apiHint()}
         </div>
@@ -1265,10 +1281,10 @@ const Pages = {
             </label>
           </div>
           <div class="panel-bd">
-            <div class="form-row" style="grid-template-columns: 1.4fr 1fr auto">
-              ${UI.field("选择模型", UI.select("pel-model", Form.get("pel-model"), modelOptions()))}
+            <div class="form-row pelican-fields">
+              ${testModelField("pel-model")}
               ${UI.field("作品类型", UI.select("pel-variant", Form.get("pel-variant"), DATA.pelicanModes.map((item) => ({ value: item.id, label: item.name }))))}
-              <div class="field"><span>&nbsp;</span><button class="btn btn-primary" type="button" data-action="start-pelican">${UI.icon("play")} 开始测试</button></div>
+              <button class="btn btn-primary" type="button" data-action="start-pelican">${UI.icon("play")} 开始测试</button>
             </div>
             ${apiHint()}
           </div>
@@ -1642,11 +1658,11 @@ const Pages = {
           <div class="panel-bd">
             <p class="lead">${pending ? "将开始列表中的未开始任务。" : "选择模型、题量和难度。开始后可以在进度页看到逐题作答。"}</p>
             <p class="note">${diffStock(type)}</p>
-            <div class="form-row">
-              ${UI.field("选择模型", UI.select("setup-model", Form.get("setup-model"), modelOptions()))}
+            <div class="form-row setup-fields">
+              ${testModelField("setup-model")}
               ${UI.field("测试题目数量", UI.select("setup-count", Form.get("setup-count"), QUESTION_COUNTS))}
               ${UI.field("难度等级", UI.select("setup-diff", Form.get("setup-diff"), [{ value: "easy", label: "简单" }, { value: "medium", label: "中等" }, { value: "hard", label: "困难" }]))}
-              <div class="field"><span>&nbsp;</span><button class="btn btn-primary" type="button" data-action="start-setup" data-type="${type}" data-id="${UI.esc(pending || "")}">${UI.icon("play")} 开始测试</button></div>
+              <button class="btn btn-primary" type="button" data-action="start-setup" data-type="${type}" data-id="${UI.esc(pending || "")}">${UI.icon("play")} 开始测试</button>
             </div>
             ${apiHint()}
           </div>
@@ -1848,11 +1864,14 @@ const Pages = {
             <div class="field"><span>&nbsp;</span><button class="btn btn-primary" type="button" data-action="start-trace">${UI.icon("play")} 开始检测</button></div>
           </div>
           ${apiHint()}
-          <p class="note">数字指纹目标为 3 份有效回答，最多 6 次请求；首次分析下载约 ${traceBank.downloadMB} MB 本站参考数据。置信度只在参考库内比较，不能证明模型真假。DeepSeek Chat、Gemini 2.5 Flash 等七个旧版本保留单词分布参考比对，每轮 200 次短请求，另有最多 4 次参数探测，仅作参考。无基准版本不发送请求。</p>
-          <p class="note">下拉列表仅展示参考库中的 ${traceBank.models.length} 个型号。请确认接口支持所选模型 ID；名称不同时可在接口设置中填写模型 ID 覆盖。</p>
+          <details class="note trace-model-help">
+            <summary>数字指纹目标为 3 份有效回答，最多 6 次请求；首次分析下载约 ${traceBank.downloadMB} MB 本站参考数据。置信度只在参考库内比较，不能证明模型真假。DeepSeek Chat、Gemini 2.5 Flash 等七个旧版本保留单词分布参考比对，每轮 200 次短请求，另有最多 4 次参数探测，仅作参考。无基准版本不发送请求。<span><span>展开</span><span>收起</span>${UI.icon("chevron")}</span></summary>
+            <div>下拉列表仅展示参考库中的 ${traceBank.models.length} 个型号。请确认接口支持所选模型 ID；名称不同时可在接口设置中填写模型 ID 覆盖。</div>
+          </details>
           <p class="note">参考库更新（${UI.esc(traceBank.builtAt || "未加载")}）：本站收录 ${traceBank.models.length} 个参考模型、${traceBank.families.length} 个家族，包含 ${traceBank.models.filter((model) => model.family === "gemini").length} 个 Gemini 型号。已补齐上游参考模型，并保留本站的两个盘古型号。新增 Claude Opus 5.6、Claude Sonnet 5.6、Mistral 5 Flash 和 Mistral 5 Nano，每款新增 36 份参考回答。2026-12-19 更新：本次新增 Gemini Helium（gemini-helium）。新增 360 份 GPT 高推理档参考回答。收齐 3 份有效回答后，会根据数字的先后顺序、跳幅和转向，对前 4 个候选重新排名。参考文件现约 ${traceBank.downloadMB} MB，原说明中的 5.8 MB 为旧版文件大小。</p>
         </div>
       </article>
+      <div id="trace-live" ${manualMode ? "hidden" : ""}></div>
       <details class="panel trace-bank-card">
         <summary><span class="trace-bank-icon" aria-hidden="true">${UI.icon("list")}</span><span class="trace-bank-heading">查看 ${traceBank.models.length} 个参考模型与数据来源</span><span class="trace-bank-total" aria-hidden="true">${traceBank.models.length} 个模型</span><span class="trace-bank-toggle" aria-hidden="true">${UI.icon("chevron")}</span></summary>
         <div class="trace-bank-body">
@@ -1862,7 +1881,6 @@ const Pages = {
         </div>
       </details>
       <article class="panel" id="trace-manual" ${manualMode ? "" : "hidden"}>${Trace.manualHtml()}</article>
-      <div id="trace-live" aria-live="polite"></div>
       <div id="trace-result">${shown && typeof Trace !== "undefined" ? Trace.resultHtml(shown) : ""}</div>`);
   },
   mount: {
@@ -1985,10 +2003,12 @@ const Pages = {
           paint();
           try {
             const cfg = Store.api();
+            const model = current.requestedModel || Api.requestModel(cfg, current.modelId);
             const content = await Api.complete({
               baseUrl: cfg.baseUrl,
               apiKey: cfg.apiKey,
-              model: current.requestedModel || cfg.modelOverride || current.modelId,
+              model,
+              protocol: cfg.protocol,
               system: mode.system,
               user: mode.prompt,
               testKind: "pelican",
@@ -2014,7 +2034,7 @@ const Pages = {
             });
             if (App.runToken !== token) return;
             current.reply = content;
-            current.compatibility = Api.compatibilityNotes(Api.compatibilityState(cfg.baseUrl, cfg.apiKey, current.requestedModel || cfg.modelOverride || current.modelId)).join(" ");
+            current.compatibility = Api.compatibilityNotes(Api.compatibilityState(cfg.baseUrl, cfg.apiKey, model, cfg.protocol)).join(" ");
             current.html = Api.extractArtwork(content);
             current.score = Api.scoreArtwork(current.html);
             current.cursor = 1;
@@ -2066,7 +2086,7 @@ const Pages = {
         App.busy = true;
         paint();
         try {
-          const result = await Api.ask(item, current.requestedModel || current.modelId, current.items.length - current.cursor);
+          const result = await Api.ask(item, current.requestedModel || Api.requestModel(Store.api(), current.modelId), current.items.length - current.cursor);
           if (App.runToken !== token) return;
           item.reply = result.content;
           item.compatibility = result.compatibility;
@@ -2210,9 +2230,8 @@ function traceBusy(busy) {
   if (recent) recent.disabled = busy;
   if (busy) document.querySelector("#trace-releases:popover-open")?.hidePopover();
   document.querySelectorAll('[data-action="trace-mode"]').forEach((node) => { node.disabled = busy; });
-  ["trace-api", "trace-manual"].forEach((id) => {
-    const node = document.getElementById(id);
-    if (node) node.inert = busy;
+  document.querySelectorAll("#trace-api .form-row, #trace-api [data-api-hint], #trace-manual").forEach((node) => {
+    node.inert = busy;
   });
 }
 function showTraceResult(payload) {
@@ -2229,6 +2248,7 @@ Actions["trace-mode"] = (el) => {
   if (App.traceBusy) return;
   const manual = el.dataset.mode === "manual";
   document.getElementById("trace-api").hidden = manual;
+  document.getElementById("trace-live").hidden = manual;
   document.getElementById("trace-manual").hidden = !manual;
   document.querySelectorAll('[data-action="trace-mode"]').forEach((node) => {
     const active = node === el;
@@ -2283,39 +2303,150 @@ Actions["retest-trace"] = () => {
   document.querySelector('[data-action="trace-mode"][data-mode="api"]')?.click();
   document.querySelector('[data-action="start-trace"]')?.click();
 };
+function traceProgress(live, modelId) {
+  const controller = new AbortController();
+  let requested = Store.api().modelOverride || modelId;
+  live.innerHTML = `<article class="panel mt16 trace-run">
+    <div class="trace-run-head">
+      <div class="trace-run-model">${Trace.modelChip(requested)}</div>
+      <span class="trace-run-requests">${UI.icon("send")}接口请求 <b>0</b> 次</span>
+      <span class="trace-progress-time">${UI.icon("clock")}<span></span></span>
+      <button type="button" class="btn btn-ghost btn-sm" hidden>取消检测</button>
+    </div>
+    <div class="panel-bd trace-progress">
+      <div class="trace-progress-row">
+        <h3>${UI.icon("target")}<span role="status">正在准备检测</span></h3>
+        <div class="trace-run-count" hidden><span></span> <b></b></div>
+      </div>
+      <div class="progress" role="progressbar" hidden><span></span></div>
+      <div class="trace-progress-info">准备指纹参考数据</div>
+      <div class="trace-samples" hidden></div>
+    </div>
+  </article>`;
+  const head = live.querySelector(".trace-run-head");
+  const model = head.querySelector(".trace-run-model");
+  const cancel = head.querySelector("button");
+  const title = live.querySelector("h3 span");
+  const count = live.querySelector(".trace-run-count");
+  const bar = live.querySelector(".progress");
+  const info = live.querySelector(".trace-progress-info");
+  const requests = live.querySelector(".trace-run-requests b");
+  const time = head.querySelector(".trace-progress-time span");
+  const samples = live.querySelector(".trace-samples");
+  const started = performance.now();
+  let questionStart, chars = 0, displayed = 0, active;
+  cancel.onclick = () => {
+    cancel.disabled = true;
+    controller.abort();
+  };
+  // Keep the panel mounted: long queues can insert a notice above the progress bar.
+  function tick() {
+    const duration = ms => {
+      const seconds = Math.floor(ms / 1000);
+      return seconds < 60 ? seconds + " 秒" : Math.floor(seconds / 60) + " 分 " + String(seconds % 60).padStart(2, "0") + " 秒";
+    };
+    const total = duration(performance.now() - started);
+    const label = questionStart == null ? "已用时 " + total
+      : "总用时 " + total + " · 本题 " + duration(performance.now() - questionStart);
+    if (time.textContent !== label) time.textContent = label;
+    if (active && chars !== displayed) {
+      active.textContent = `已收到 ${chars.toLocaleString()} 个字符`;
+      displayed = chars;
+    }
+  }
+  tick();
+  const timer = setInterval(tick, 250);
+  function update(progress) {
+    if (progress.chars) {
+      chars = progress.chars;
+      requests.textContent = progress.requests ?? Number(requests.textContent);
+      title.textContent = "模型正在输出";
+      info.hidden = false;
+      info.textContent = `第 ${progress.index + 1}/${progress.total} 道题 · 正在接收回答 · 已接收 ${chars.toLocaleString()} 个字符`;
+      info.setAttribute("aria-live", "off");
+      if (!displayed) tick();
+      return;
+    }
+    const token = progress.engine === "one-token";
+    const requesting = !token && ["连接中", "请求中"].includes(progress.state);
+    const connected = progress.state === "请求中";
+    const { valid, target } = progress;
+    const label = token ? "已采样" : "有效回答";
+    chars = displayed = 0;
+    questionStart = requesting ? performance.now() : null;
+    count.hidden = bar.hidden = false;
+    cancel.hidden = !requesting;
+    if (progress.model && requested !== progress.model) {
+      requested = progress.model;
+      model.innerHTML = Trace.modelChip(requested);
+    }
+    title.textContent = requesting ? "采集指纹样本" : progress.state;
+    requests.textContent = progress.requests ?? Number(requests.textContent);
+    count.querySelector("span").textContent = label;
+    count.querySelector("b").textContent = `${valid}/${target}`;
+    bar.setAttribute("aria-label", label);
+    bar.setAttribute("aria-valuenow", valid);
+    bar.setAttribute("aria-valuemax", target);
+    bar.firstElementChild.style.width = (valid / target) * 100 + "%";
+    info.hidden = !token && !requesting;
+    if (!info.hidden) info.textContent = token
+      ? progress.state === "检查推理参数" ? "正在确认接口支持短回答采样所需的参数。"
+        : progress.state === "已收到" ? "已收到一份短回答样本，继续采集。"
+          : "正在采集短回答样本，完成后再比对指纹。"
+      : progress.retrying
+        ? "上一轮未形成有效样本，正在自动补采。"
+        : connected
+          ? "请求已发出，等待模型开始回答。"
+          : `正在连接第 ${progress.index + 1}/${progress.total} 道题。`;
+    info.setAttribute("aria-live", "off");
+    samples.hidden = token;
+    if (!token) {
+      samples.innerHTML = Array.from({ length: target }, (_, i) => {
+        const done = i < valid;
+        const current = requesting && i === valid;
+        const state = done ? "已采集" : current ? "采集中" : requesting ? "等待中" : "未采集";
+        const detail = done ? `已提取 ${progress.samples[i]} 个数字`
+          : current ? (progress.chars ? `已收到 ${progress.chars.toLocaleString()} 个字符` : connected ? "等待模型开始回答" : "准备发送请求")
+            : requesting ? "等待前一份样本完成" : "本次未取得有效回答";
+        return `<div class="trace-sample ${done ? "done" : current ? "active" : ""}">
+          <div><strong>样本 ${i + 1}</strong><span>${done ? UI.icon("check") : ""}${state}</span></div>
+          <div>${current ? (progress.retrying ? "补充采样 · " : "本题 · ") : ""}<span>${detail}</span></div>
+        </div>`;
+      }).join("");
+      active = samples.querySelector(".active > div:last-child span");
+    }
+    tick();
+  }
+  return { update, signal: controller.signal, stop: () => clearInterval(timer) };
+}
 Actions["start-trace"] = async (el) => {
   if (App.traceBusy) return;
   if (!ensureApi()) return;
   if (typeof Trace === "undefined") { UI.toast("指纹脚本没有加载"); return; }
   const live = document.getElementById("trace-live");
-  const result = document.getElementById("trace-result");
   traceBusy(true);
   el.disabled = true;
   const old = el.innerHTML;
   el.textContent = "检测中…";
-  const paint = (progress) => {
-    if (!live) return;
-    const width = Math.round((progress.valid / progress.target) * 100);
-    const tokenMode = progress.engine === "one-token";
-    live.innerHTML = `<article class="panel mt16"><div class="panel-bd">
-      <p class="think"><span class="dots">${tokenMode ? UI.esc(progress.state) + " · " + progress.valid + "/" + progress.target : "正在请求第 " + (progress.index + 1) + " 题"}</span></p>
-      <div class="progress"><span style="width:${width}%"></span></div>
-      <p class="note">${tokenMode ? "已完成 " + progress.valid + "/" + progress.target + " 次短回答采样；示例基准仅作参考。" : "有效回答 " + progress.valid + "/" + progress.target + "。数字不够会自动再出一题，最多 6 次。"}</p>
-    </div></article>`;
-  };
+  const modelId = Form.get("trace-model", TRACE_DEFAULT_MODEL_ID);
+  let progress;
   try {
+    if (live) progress = traceProgress(live, modelId);
     const rewardTask="trace_"+crypto.randomUUID();
     if (typeof TestUsage !== "undefined") TestUsage.start("trace_api", rewardTask.slice(6));
-    const modelId = Form.get("trace-model", TRACE_DEFAULT_MODEL_ID);
     if(typeof MemberRewards!=="undefined")await MemberRewards.begin(rewardTask,"trace",Trace.isTokenReference(Store.api().modelOverride||modelId)?200:3);
-    const payload = await Trace.run(modelId, paint);
+    const payload = await Trace.run(modelId, progress?.update, progress?.signal);
     if(typeof MemberRewards!=="undefined"&&payload.used_outputs>0)await MemberRewards.finish(rewardTask);
     if (live) live.innerHTML = "";
     showTraceResult(payload);
     UI.toast("指纹检测完成");
   } catch (error) {
-    if (live) live.innerHTML = `<article class="panel mt16"><div class="panel-bd"><p class="note">${UI.esc(error && error.message ? error.message : "检测失败")}</p></div></article>`;
+    if (progress?.signal.aborted) {
+      live.innerHTML = "";
+      UI.toast("已取消本次指纹检测");
+    } else if (live) live.innerHTML = `<article class="panel mt16"><div class="panel-bd"><p class="note" role="alert">${UI.esc(error && error.message ? error.message : "检测失败")}</p></div></article>`;
   } finally {
+    progress?.stop();
     traceBusy(false);
     el.disabled = false;
     el.innerHTML = old;
@@ -2378,8 +2509,8 @@ Actions["start-setup"] = (el) => {
     if (!ensureApi()) return;
     const pending = Store.task(pendingId);
     if (pending) {
-      const picked = DATA.model(Form.get("setup-model", pending.modelId));
-      const requested = (Store.api().modelOverride || picked.id).trim();
+      const picked = selectedModelData(Form.get("setup-model", pending.modelId));
+      const requested = Api.requestModel(Store.api(), picked.id);
       pending.modelId = picked.id;
       pending.modelName = Store.api().modelOverride ? picked.name + "（" + requested + "）" : picked.name;
       pending.requestedModel = requested;
@@ -2571,8 +2702,8 @@ Actions["show-qq"] = () => {
   mask.className = "modal-mask";
   mask.innerHTML = `<div class="modal qq-pop" role="dialog" aria-modal="true" aria-labelledby="qq-title">
     <button type="button" class="qq-close" data-modal="cancel" aria-label="关闭">${UI.icon("close")}</button>
-    <h3 id="qq-title">工具群</h3>
-    <img src="assets/qq-group.jpg" alt="工具群二维码，群号 1082521332">
+    <h3 id="qq-title">Ai交流群-禁广告</h3>
+    <div class="qq-card"><img src="assets/qq-group.jpg?v=20261230" alt="Ai交流群-禁广告二维码，群号 1082521332"></div>
     <p class="qq-meta">扫一扫二维码加入群聊，群号 <b>1082521332</b></p>
   </div>`;
   mask.addEventListener("click", (event) => {
@@ -2602,6 +2733,9 @@ async function changeApi(update, message) {
   if (controls) controls.innerHTML = UI.apiControls();
   document.querySelectorAll("[data-api-hint]").forEach(node => { node.outerHTML = apiHint(); });
   if (configured !== !!Store.api().apiKey && (App.page === "detect" || App.page === "run")) App.refresh();
+  else document.querySelectorAll(".fetch-models").forEach(button => {
+    button.closest(".field").outerHTML = testModelField(button.dataset.field);
+  });
   UI.toast(message + (Store.apiProfiles().find(item => item.active)?.name || ""));
 }
 
@@ -2618,6 +2752,186 @@ Actions["switch-api"] = async (select) => {
   }
 };
 
+async function discoverModels(cfg, signal) {
+  const hint = cfg.protocol || Api.protocolHint(cfg.baseUrl, cfg.apiKey);
+  async function read(protocol) {
+    const endpoint = Api.endpoint(cfg.baseUrl, protocol);
+    const response = await fetch("/api/models/discover", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ base_url: endpoint, api_key: cfg.apiKey, protocol })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(data.models) || !data.models.length) {
+      throw Object.assign(new Error(data.detail || "无法读取模型列表，请稍后重试或手动填写模型 ID"),
+        { catalogAuthRejected: response.status === 422 && /密钥无效|没有读取模型列表的权限/.test(data.detail) });
+    }
+    return data;
+  }
+  try {
+    return await read(Api.detectProtocol(cfg.baseUrl, hint));
+  } catch (error) {
+    // For ambiguous relays only, try the other catalog header, never another model.
+    if (hint !== "auto" || !error.catalogAuthRejected || signal?.aborted) throw error;
+    return { ...await read("anthropic"), protocol: "anthropic" };
+  }
+}
+// Sort a display copy only. Keep the relay's exact IDs and the saved selection intact.
+function sortedRelayModels(models) {
+  const families = new Map(["gpt", "claude", "gemini", "grok", "deepseek"].map((name, i) => [name, i]));
+  return models.map(id => {
+    const name = id.split("/").pop().toLowerCase();
+    const family = name.match(/^[a-z]+/)?.[0] || name;
+    if (!families.has(family)) families.set(family, families.size);
+    // claude-opus-5-6 and claude-opus-5.6 have the same version. A snapshot date
+    // is only a tiebreaker; it must not outrank the next major or minor release.
+    const date = name.match(/[-_.](20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?!\d)/);
+    const version = name.slice(0, date?.index).match(/(\d+)(?:[._-](\d{1,2})(?![a-z0-9]))?/);
+    return { id, family: families.get(family), major: Number(version?.[1] || 0),
+      minor: Number(version?.[2] || 0), date: date ? Number(date[1] + date[2] + date[3]) : 0 };
+  }).sort((a, b) => a.family - b.family || b.major - a.major || b.minor - a.minor || b.date - a.date)
+    .map(item => item.id);
+}
+function connectionModel(cfg, chosen = "") {
+  if (cfg.modelOverride) return cfg.modelOverride;
+  const fields = { trace: "trace-model", detect: "detect-model", basic: "basic-model", relay: "basic-model", candy: "candy-model", pelican: "pel-model", setup: "setup-model" };
+  const field = fields[App.page];
+  const selected = field ? Form.get(field, defaultModelId()) : defaultModelId();
+  const models = cfg.discoveredModels || [];
+  if (!models.length) return selected;
+  if (chosen && models.includes(chosen)) return chosen;
+  const matching = Api.matchModel(selected, models);
+  if (matching) return matching;
+  const chat = models.filter(id => !/(?:^|[-_/.:])(embed(?:ding)?s?|rerank(?:er)?|tts|whisper|moderation|image|audio|video|dall-e|sora)(?:$|[-_/.:])/i.test(id));
+  return chat.find(id => /(?:^|\/)(?:claude|gpt|gemini|qwen|deepseek|grok|glm|kimi)[-_.]/i.test(id)) || chat[0] || "";
+}
+Actions["fetch-models"] = async button => {
+  if (!ensureApi()) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.querySelector("span").textContent = "获取中…";
+  try {
+    const data = await Store.refreshModels(discoverModels);
+    if (!data || !button.isConnected) return;
+    const id = button.dataset.field;
+    button.closest(".field").outerHTML = testModelField(id, true);
+    document.querySelector(`[data-select-wrap="${id}"] .select-btn`)?.click();
+    UI.toast(`已获取 ${data.models.length} 个接口模型，排在列表前面${data.has_more ? "（部分结果）" : ""}`);
+  } catch (err) {
+    if (button.isConnected) UI.toast(err.message);
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    if (button.isConnected) button.querySelector("span").textContent = "获取模型";
+  }
+};
+// The trial selection belongs to this dialog, never to the saved override or the test page.
+function bindTrialPicker(mask, button, override) {
+  const row = button.parentElement;
+  const menu = row.querySelector(".api-trial-menu");
+  const search = menu.querySelector("input");
+  const list = menu.querySelector('[role="listbox"]');
+  const empty = menu.querySelector(".api-trial-empty");
+  let ordered = [], matches = [], highlighted = -1;
+  const mark = id => UI.modelMark({ id: id.split("/").pop(), short: id[0].toUpperCase(), color: "#64748b" });
+  function select(id, picked = false) {
+    button.value = id;
+    button.dataset.picked = String(picked);
+    button.title = id;
+    const label = id || (mask.__discoveredModels.length ? "请选择可用的对话模型" : "自动选择，或获取模型后指定");
+    button.innerHTML = (id ? mark(id) : UI.icon("target")) +
+      `<span class="api-trial-value">${UI.esc(label)}</span>${UI.icon("chevron")}`;
+  }
+  function close(focus = false) {
+    menu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    search.removeAttribute("aria-activedescendant");
+    if (focus) button.focus({preventScroll:true});
+  }
+  function reset(models) {
+    close();
+    if (models) ordered = sortedRelayModels(models);
+    else models = mask.__discoveredModels;
+    const id = override.value.trim() || (models.length ? connectionModel({discoveredModels:models}) : "");
+    select(id);
+  }
+  function append() {
+    const start = list.childElementCount;
+    const items = matches.slice(start, start + 50);
+    list.insertAdjacentHTML("beforeend", items.map((id, i) =>
+      `<button type="button" role="option" tabindex="-1" id="trial-option-${start+i}" data-index="${start+i}" aria-selected="${id === button.value}">
+        ${mark(id)}<span>${UI.esc(id)}</span>${UI.icon("mark")}
+      </button>`).join(""));
+  }
+  function highlight(index) {
+    list.children[highlighted]?.classList.remove("highlighted");
+    highlighted = index;
+    if (index < 0) return search.removeAttribute("aria-activedescendant");
+    if (index >= list.childElementCount) append();
+    const option = list.children[index];
+    option.classList.add("highlighted");
+    option.scrollIntoView({block:"nearest"});
+    search.setAttribute("aria-activedescendant", option.id);
+  }
+  function filter() {
+    const normalize = raw => raw.toLowerCase().replace(/[\s._/-]+/g, "");
+    const query = normalize(search.value);
+    matches = query ? ordered.filter(id => normalize(id).includes(query)) : ordered;
+    list.replaceChildren();
+    append();
+    list.scrollTop = 0;
+    empty.hidden = !!matches.length;
+    highlight(matches.length ? 0 : -1);
+  }
+  function open() {
+    UI.closeFloaters();
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    search.value = "";
+    filter();
+    search.focus({preventScroll:true});
+    menu.scrollIntoView({block:"nearest"});
+  }
+  function choose(index) {
+    if (!matches[index]) return;
+    select(matches[index], true);
+    close(true);
+    button.dispatchEvent(new Event("input", {bubbles:true}));
+  }
+  button.addEventListener("click", async () => {
+    if (!menu.hidden) return close();
+    if (!mask.__discoveredModels.length && !(await mask.__loadCatalog())?.models) return;
+    open();
+  });
+  search.addEventListener("input", filter);
+  list.addEventListener("scroll", () => {
+    if (list.childElementCount < matches.length && list.scrollHeight - list.scrollTop - list.clientHeight < 100) append();
+  });
+  list.addEventListener("click", event => {
+    const option = event.target.closest("[data-index]");
+    if (option) choose(Number(option.dataset.index));
+  });
+  mask.addEventListener("pointerdown", event => {
+    if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) close();
+  });
+  row.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (menu.hidden) {
+      if (event.target === button && ["ArrowDown","ArrowUp"].includes(event.key)) {
+        event.preventDefault();
+        button.click();
+      }
+      return;
+    }
+    if (event.key === "Tab") return close(true);
+    if (!["Escape","Enter","ArrowUp","ArrowDown"].includes(event.key)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (event.key === "Escape") return close(true);
+    if (event.key === "Enter") return choose(highlighted);
+    if (matches.length) highlight(Math.min(matches.length - 1, Math.max(0, highlighted + (event.key === "ArrowDown" ? 1 : -1))));
+  });
+  return {reset};
+}
 Actions["open-api"] = () => {
   const profiles = Store.apiProfiles();
   const active = profiles.find(item => item.active);
@@ -2637,8 +2951,20 @@ Actions["open-api"] = () => {
       <label class="field"><span>接口地址</span><input class="text-input" id="api-url" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1"></label>
       <label class="field"><span>密钥</span><input class="text-input" id="api-key" type="password" autocomplete="new-password" placeholder="sk-..."></label>
       <label class="field"><span>模型 ID 覆盖（可选）</span><input class="text-input" id="api-model" autocomplete="off" placeholder="留空则用测试页选中的模型"></label>
+      <div class="api-trial">
+        <div class="api-trial-head"><label for="api-trial-model">试连模型</label><small id="api-model-list-note"></small><span>仅用于测试连接</span></div>
+        <div class="api-model-row">
+          <button type="button" id="api-trial-model" aria-haspopup="listbox" aria-expanded="false" aria-controls="api-trial-options"></button>
+          <button type="button" class="btn btn-ghost" id="api-discover-models">${UI.icon("refresh")}<span>获取模型</span></button>
+          <div class="api-trial-menu" hidden>
+            <div class="api-trial-search">${UI.icon("search")}<input type="search" placeholder="搜索模型名称或 ID" role="combobox" aria-label="搜索试连模型" aria-controls="api-trial-options" aria-autocomplete="list" aria-expanded="true" autocomplete="off" spellcheck="false"></div>
+            <div id="api-trial-options" role="listbox" aria-label="试连模型"></div>
+            <div class="api-trial-empty" role="status" hidden>没有匹配的模型，试试其他关键词</div>
+          </div>
+        </div>
+      </div>
     </div>
-    <p>填写 OpenAI 兼容接口。${UI.forwardNote()}调用时，本站转发服务会接触当次密钥、测试请求和响应，并发送给你填写的接口；接口可能位于境外、产生费用并按其政策留存。个人密钥在当前浏览器加密保存，不保存到本站业务数据库。<a href="privacy.html#data" target="_blank" rel="noopener noreferrer">查看隐私政策</a>；<a href="privacy.html#preferences" target="_blank" rel="noopener noreferrer">清除本机配置与记录</a>。保存配置本身不发起模型调用。</p>
+    <p>${UI.forwardNote()}调用时，本站转发服务会接触当次密钥、测试请求和响应，并发送给你填写的接口；接口可能位于境外、产生费用并按其政策留存。个人密钥在当前浏览器加密保存，不保存到本站业务数据库。<a href="privacy.html#data" target="_blank" rel="noopener noreferrer">查看隐私政策</a>；<a href="privacy.html#preferences" target="_blank" rel="noopener noreferrer">清除本机配置与记录</a>。保存配置本身不发起模型调用。</p>
     <div class="form-error" id="api-error" role="status"></div>
     <div class="modal-actions">
       <button type="button" class="api-delete" id="api-delete" aria-label="删除这套接口" title="删除这套接口">${UI.icon("trash")}</button>
@@ -2652,6 +2978,26 @@ Actions["open-api"] = () => {
   const remove = mask.querySelector("#api-delete");
   const error = mask.querySelector("#api-error");
   const key = mask.querySelector("#api-key");
+  const discover = mask.querySelector("#api-discover-models");
+  const modelNote = mask.querySelector("#api-model-list-note");
+  const trial = mask.querySelector("#api-trial-model");
+  const override = mask.querySelector("#api-model");
+  const test = mask.querySelector('[data-action="test-api"]');
+  const trialPicker = bindTrialPicker(mask, trial, override);
+  function showModels(models, partial = false) {
+    mask.__discoveredModels = models;
+    modelNote.textContent = models.length ? `${models.length} 个${partial ? "（部分）" : ""}` : "";
+    trialPicker.reset(models);
+  }
+  let pending;
+  const save = mask.querySelector('[data-action="save-api"]');
+  function resetDiscovery(models = [], protocol = "auto") {
+    pending?.abort();
+    pending = null;
+    setLoading(false);
+    mask.__protocol = protocol;
+    showModels(models);
+  }
   let editing;
   let dirty = false;
   function fill(profile) {
@@ -2676,6 +3022,7 @@ Actions["open-api"] = () => {
     mask.querySelector("#api-name").value = profile?.name || "";
     mask.querySelector("#api-url").value = profile?.baseUrl || "";
     mask.querySelector("#api-model").value = profile?.modelOverride || "";
+    resetDiscovery(profile?.discoveredModels, profile?.protocol);
     key.value = "";
     key.placeholder = profile ? "已保存，留空沿用原密钥" : "sk-...";
     error.classList.remove("api-success");
@@ -2696,13 +3043,51 @@ Actions["open-api"] = () => {
       mask.remove();
     } catch (err) { error.textContent = err.message; }
   });
-  mask.querySelector(".api-grid").addEventListener("input", () => {
-    dirty = true;
+  mask.querySelector(".api-grid").addEventListener("input", event => {
+    if (event.target.closest(".api-trial-search")) return;
+    if (event.target.matches("#api-url, #api-key")) resetDiscovery();
+    if (event.target === override) trialPicker.reset();
+    if (event.target !== trial) dirty = true;
     error.classList.remove("api-success");
     error.textContent = "";
   });
+  function setLoading(busy) {
+    discover.disabled = save.disabled = test.disabled = trial.disabled = busy;
+    discover.querySelector("span").textContent = busy ? "获取中…" : "获取模型";
+  }
+  mask.__loadCatalog = async cfg => {
+    const request = new AbortController();
+    pending = request;
+    setLoading(true);
+    error.classList.remove("api-success");
+    error.textContent = "正在读取模型列表…";
+    try {
+      cfg = cfg || await Store.resolveApi(apiDraft());
+      if (pending !== request || !mask.isConnected) return;
+      const data = await discoverModels(cfg, request.signal);
+      if (pending !== request || !mask.isConnected) return;
+      if (data.protocol) mask.__protocol = data.protocol;
+      showModels(data.models, data.has_more);
+      dirty = true;
+      error.textContent = "";
+      return data;
+    } catch (err) {
+      if (pending !== request || !mask.isConnected) return;
+      error.textContent = err.message;
+      return { error: err };
+    } finally {
+      if (pending === request) {
+        pending = null;
+        setLoading(false);
+      }
+    }
+  };
+  discover.addEventListener("click", () => mask.__loadCatalog());
   mask.addEventListener("click", (event) => {
-    if (event.target === mask || event.target.closest("[data-modal='cancel']")) mask.remove();
+    if (event.target.closest("[data-modal='cancel']")) {
+      pending?.abort();
+      mask.remove();
+    }
   });
   fill(active);
   document.body.appendChild(mask);
@@ -2715,7 +3100,9 @@ function apiDraft() {
     name: document.getElementById("api-name").value.trim(),
     baseUrl: document.getElementById("api-url").value.trim(),
     apiKey: document.getElementById("api-key").value.trim(),
-    modelOverride: document.getElementById("api-model").value.trim()
+    modelOverride: document.getElementById("api-model").value.trim(),
+    protocol: document.querySelector(".api-mask")?.__protocol || "auto",
+    discoveredModels: document.querySelector(".api-mask")?.__discoveredModels || []
   };
 }
 
@@ -2735,28 +3122,68 @@ Actions["save-api"] = async (el) => {
 };
 Actions["test-api"] = async (el) => {
   const error = document.getElementById("api-error");
+  const mask = document.querySelector(".api-mask");
+  const controls = mask ? mask.querySelectorAll(".api-grid, .api-picker, #api-delete, [data-action='save-api']") : [];
+  const active = () => !mask || mask.isConnected;
+  const cancel = new AbortController();
+  const close = () => cancel.abort();
+  mask?.querySelector(".api-close")?.addEventListener("click", close, { once: true });
+  controls.forEach(node => { node.inert = true; });
   el.disabled = true;
   error.classList.remove("api-success");
   error.textContent = "正在测试连接…";
+  let model = "";
   try {
     const cfg = await Store.resolveApi(apiDraft());
-    const modelFields = { trace: "trace-model", detect: "detect-model", basic: "basic-model", relay: "basic-model", candy: "candy-model", pelican: "pel-model", setup: "setup-model" };
-    const field = modelFields[App.page];
-    const selectedModel = field ? Form.get(field, defaultModelId()) : defaultModelId();
-    const content = await Api.complete({
-      baseUrl: cfg.baseUrl,
-      apiKey: cfg.apiKey,
-      model: cfg.modelOverride || selectedModel,
-      system: "只回复 OK",
-      user: "回复 OK"
-    });
-    if (error.textContent === "正在测试连接…") {
+    if (!active()) return;
+    if (!cfg.modelOverride && !cfg.discoveredModels?.length && mask?.__loadCatalog) {
+      const data = await mask.__loadCatalog(cfg);
+      if (!data || !active()) return;
+      el.disabled = true;
+      error.classList.remove("api-success");
+      if (data.models) {
+        cfg.discoveredModels = data.models;
+        if (data.protocol) cfg.protocol = data.protocol;
+      }
+    }
+    const trialField = document.getElementById("api-trial-model");
+    const trial = trialField?.value;
+    const picked = trialField?.dataset?.picked === "true";
+    model = picked && cfg.discoveredModels?.includes(trial) ? trial : connectionModel(cfg, trial);
+    if (!model) throw new Error("没有找到可用于对话的模型，请选择试连模型或填写模型 ID。");
+    error.textContent = `正在测试连接：${model}…`;
+    const send = async protocol => {
+      const attempt = () => Api.complete({
+        baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model, protocol, signal: cancel.signal,
+        system: "只回复 OK", user: "回复 OK"
+      });
+      try { return await attempt(); }
+      catch (err) {
+        const alternate = !picked && active() && Api.alternateModel(cfg, model, err);
+        if (!alternate) throw err;
+        model = alternate;
+        error.textContent = `正在测试连接：${model}…`;
+        return attempt();
+      }
+    };
+    let content;
+    try {
+      content = await send(cfg.protocol);
+    } catch (err) {
+      if (!err.messagesRequired || !active() || (cfg.protocol && cfg.protocol !== "auto") ||
+          Api.protocolHint(cfg.baseUrl, cfg.apiKey) !== "auto") throw err;
+      content = await send("anthropic");
+      if (mask) mask.__protocol = "anthropic";
+    }
+    if (active()) {
       error.classList.add("api-success");
-      error.textContent = "连接成功：" + content.slice(0, 80);
+      error.textContent = `连接成功 · ${model}：${content.slice(0, 80)}`;
     }
   } catch (err) {
-    if (error.textContent === "正在测试连接…") error.textContent = err.message;
+    if (active()) error.textContent = (model ? `试连模型 ${model} · ` : "") + err.message;
   } finally {
+    mask?.querySelector(".api-close")?.removeEventListener("click", close);
+    controls.forEach(node => { node.inert = false; });
     el.disabled = false;
   }
 };
@@ -2849,7 +3276,7 @@ Actions["prompt-open"] = (el) => {
   if (!item) return;
   document.querySelector(".modal-mask")?.remove();
   const cfg = Store.api();
-  const model = (cfg.modelOverride || "").trim() || defaultModelId();
+  const model = Api.requestModel(cfg, defaultModelId());
   const mask = document.createElement("div");
   mask.className = "modal-mask";
   mask.innerHTML = `<div class="modal prompt-pop" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
@@ -2902,7 +3329,8 @@ Actions["prompt-run"] = async (el) => {
     const content = await Api.complete({
       baseUrl: cfg.baseUrl,
       apiKey: cfg.apiKey,
-      model: (cfg.modelOverride || "").trim() || defaultModelId(),
+      model: Api.requestModel(cfg, defaultModelId()),
+      protocol: cfg.protocol,
       system: item.system || "按用户给出的提示词作答。看不清图片或材料不足时直接说明，不要编造。",
       user: item.user || item.prompt,
       long: item.category === "html"

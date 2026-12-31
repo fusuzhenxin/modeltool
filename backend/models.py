@@ -104,6 +104,10 @@ class ModelDiscovery(StrictModel):
         return web_url(value, endpoint=True)
 
 
+class PublicModelDiscovery(ModelDiscovery):
+    api_key: str = Field(min_length=1, max_length=1000)
+
+
 class StationOrder(StrictModel):
     order: int = Field(ge=-10000, le=10000)
 

@@ -51,6 +51,7 @@ const Admin = (() => {
     let path = page;
     if (inHistory()) path = "job-history?" + historyQuery();
     else if (page === "members") path += "?" + AdminMembers.query();
+    else if (page === "point-codes") path = "members/point-codes?" + AdminPointCodes.query();
     else if (page === "lottery") path += "?" + AdminLottery.query();
     else if (page === "applications") path = "station-applications?" + AdminApplications.query();
     else if (page === "ads") path = "advertising/overview";
@@ -87,9 +88,9 @@ const Admin = (() => {
   const app = document.getElementById("admin-app");
   const editor = document.getElementById("editor");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const titles = { dashboard: "运营总览", "test-usage": "测试统计", "share-stats": "分享数据", announcements: "公告管理", stations: "中转站管理", schedules: "定时检测", jobs: "任务记录", reports: "报告审核", proposals: "收录提案", applications: "收录申请", ads: "广告位管理", "ad-analytics": "广告流量分析", "station-traffic": "中转站流量统计", sponsors: "赞助商账号", members: "用户与积分", lottery: "抽奖活动", mail: "邮件通知", settings: "系统设置" };
+  const titles = { dashboard: "运营总览", "test-usage": "测试统计", "share-stats": "分享数据", announcements: "公告管理", stations: "中转站管理", schedules: "定时检测", jobs: "任务记录", reports: "报告审核", proposals: "收录提案", applications: "收录申请", ads: "广告位管理", "ad-analytics": "广告流量分析", "station-traffic": "中转站流量统计", sponsors: "赞助商账号", members: "用户与积分", "point-codes": "积分兑换码", lottery: "抽奖活动", mail: "邮件通知", settings: "系统设置" };
   const subtitles = { "share-stats": "查看分享活动与访问来源。", dashboard: "看一眼运行情况，再开始今天的运营。", announcements: "维护滚动横条与弹窗公告，支持实时预览、展示范围与定时生效。", stations: "维护站点资料与检测密钥；排序数字越小，前台展示越靠前，修改后点击保存。", schedules: "设置检测频率，按计划采集，审核后公开。", jobs: "查看任务进度、失败原因与检测用量；确认配置问题后可排除统计或恢复。", reports: "先核对逐项结果，再决定是否公开到中转日报。", proposals: "处理用户提名、测试需求、投票与评论，同步公开进度。", ads: "管理六类广告位及顶部＋底部、全包套餐，统一定价和排期。", "ad-analytics": "按广告、展示位置与所在页面查看曝光、点击和投放效果。", settings: "控制检测预算、全局暂停与管理员账户。" };
-  const paths = { "share-stats": "M9 10.5l6-3m-6 6 6 3M9 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z", dashboard: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z", announcements: "m4 10 12-5v14L4 14Zm0 0v4M7 15l2 6h3l-2-5M20 9v6", stations: "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01M11 7h6M11 17h6", schedules: "M12 8v5l3 2M4 5 2 7m18-2 2 2M7 2h10M12 2v3", jobs: "M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01", reports: "M6 3h9l4 4v14H6ZM14 3v5h5M9 12h7M9 16h5", ads: "M3 5h18v14H3ZM3 14l5-5 6 6 3-3 4 4M16 8h.01", settings: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6", arrow: "M5 12h14m-5-5 5 5-5 5", plus: "M12 5v14M5 12h14", out: "M14 3h7v7M21 3 10 14M10 4H4v16h16v-6", close: "m6 6 12 12M18 6 6 18", search: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0", refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7", play: "m8 4 12 8-12 8Z", shield: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6", menu: "M4 6h16M4 12h16M4 18h16", clock: "M12 7v6l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0" };
+  const paths = { "point-codes": "M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4ZM15 5v2m0 4v2m0 4v2M7 12h4m-2-2v4", "share-stats": "M9 10.5l6-3m-6 6 6 3M9 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z", dashboard: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z", announcements: "m4 10 12-5v14L4 14Zm0 0v4M7 15l2 6h3l-2-5M20 9v6", stations: "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01M11 7h6M11 17h6", schedules: "M12 8v5l3 2M4 5 2 7m18-2 2 2M7 2h10M12 2v3", jobs: "M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01", reports: "M6 3h9l4 4v14H6ZM14 3v5h5M9 12h7M9 16h5", ads: "M3 5h18v14H3ZM3 14l5-5 6 6 3-3 4 4M16 8h.01", settings: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6", arrow: "M5 12h14m-5-5 5 5-5 5", plus: "M12 5v14M5 12h14", out: "M14 3h7v7M21 3 10 14M10 4H4v16h16v-6", close: "m6 6 12 12M18 6 6 18", search: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0", refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7", play: "m8 4 12 8-12 8Z", shield: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6", menu: "M4 6h16M4 12h16M4 18h16", clock: "M12 7v6l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0" };
   const icon = (key) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key] || paths.reports}"/></svg>`;
   const fmt = (n) => new Intl.NumberFormat("zh-CN").format(n || 0);
   const date = (t) => t ? new Date(typeof t === "number" ? t * 1000 : t).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
@@ -115,7 +116,14 @@ const Admin = (() => {
     if (!res.ok) {
       if (res.status === 401 && state.user) { state.user = ""; state.csrf = ""; editor.close(); renderAuth(false); }
       const fields = data.errors?.map((e) => `${e.field}：${e.message}`).join("；");
-      throw new Error(fields || (typeof data.detail === "string" ? data.detail : "操作失败，请稍后重试"));
+      const fallback = res.status === 504 || res.status === 524
+        ? `请求超时（HTTP ${res.status}），请缩小日期范围或稍后重试`
+        : res.status === 502 || res.status === 503
+          ? `服务暂时不可用（HTTP ${res.status}），请稍后重试`
+          : res.status >= 500
+            ? `服务器处理失败（HTTP ${res.status}），请稍后重试`
+            : "操作失败，请稍后重试";
+      throw new Error(fields || (typeof data.detail === "string" ? data.detail : fallback));
     }
     if (method !== "GET" && /^admin\/(stations|bulk\/stations|station-applications)(\/|$)/.test(path)) lookups.delete("stations");
     return data;
@@ -159,7 +167,7 @@ const Admin = (() => {
     const cards = [["收录中转站", d.stations, "stations", `${d.reports.published} 份公开报告`, "家"], ["今日检测调用", d.usage.calls, "jobs", `${counts.running || 0} 个检测中 · ${counts.queued || 0} 个排队中`, "次"], ["等待审核", d.reports.draft, "reports", "按任务选择审核或直接公开", "份"], ["今日 Token 用量", d.usage.tokens, "dashboard", d.settings.daily_tokens === 0 ? "Token 无上限" : `日上限 ${fmt(d.settings.daily_tokens)}`, ""]];
     const limitText = (value) => value === 0 ? "无上限" : fmt(value);
     const budgetBar = (value, max) => max > 0 ? `<div class="progress"><i style="width:${Math.min(100, Math.round(value / max * 100))}%"></i></div>` : "";
-    const activityLabels = { login: "登录运营后台", setup: "初始化管理员", enqueue: "创建检测任务", report_created: "生成检测报告", report_published: "公开检测报告", report_draft: "撤回公开报告", report_rejected: "驳回检测报告", settings_updated: "更新检测设置", password_changed: "修改管理员密码", media_uploaded: "上传图片", job_cancelled: "取消检测任务", failed: "检测失败", cancelled: "检测已停止" };
+    const activityLabels = { member_point_codes_issued: "生成积分兑换码", member_point_codes_view: "查看积分兑换码", member_point_codes_copy: "复制积分兑换码", member_point_codes_enable: "启用积分兑换码", member_point_codes_disable: "禁用积分兑换码", member_point_codes_delete: "删除积分兑换码", login: "登录运营后台", setup: "初始化管理员", enqueue: "创建检测任务", report_created: "生成检测报告", report_published: "公开检测报告", report_draft: "撤回公开报告", report_rejected: "驳回检测报告", settings_updated: "更新检测设置", password_changed: "修改管理员密码", media_uploaded: "上传图片", job_cancelled: "取消检测任务", failed: "检测失败", cancelled: "检测已停止" };
     const activityText = (v) => activityLabels[v] || (v.startsWith("created_") ? "添加" : v.startsWith("deleted_") ? "删除" : "更新") + ({ stations: "中转站", schedules: "定时计划", announcements: "公告", ads: "广告位" }[v.replace(/^(created|updated|deleted)_/, "")] || "记录");
     return heading(button("run", "手动检测", true)) + `<div class="status-line ${!d.worker.online || d.settings.paused ? "warning" : ""}"><span><i class="dot ${d.worker.online && !d.settings.paused ? "green" : "orange"}"></i>${d.settings.paused ? "自动检测已全局暂停，排队任务保留" : d.worker.online ? "检测任务进程运行正常" : "检测任务进程未连接；请使用 start-admin.bat 启动完整服务"}<span class="muted">· 报告按所选发布方式处理</span></span><a href="#settings">检测设置 →</a></div><div class="stats-grid">${cards.map(([label, value, key, note, unit]) => `<div class="metric"><div class="metric-label">${label}<span class="metric-icon">${icon(key)}</span></div><div class="metric-value">${fmt(value)}<small>${unit}</small></div><div class="metric-note">${note}</div></div>`).join("")}</div><div class="dashboard-grid"><div><section class="card"><div class="card-head"><h2>最近检测任务</h2><a class="text-btn" href="#jobs">全部任务 →</a></div>${d.recent_jobs.length ? table(["中转站 / 模型", "任务状态", "创建时间", ""], jobRows(d.recent_jobs, true)) : empty("还没有检测任务", "添加站点并配置专用密钥后，即可手动检测或安排定时计划。", '<a class="btn small" href="#stations">添加中转站 →</a>')}</section><section class="card"><div class="card-head"><h2>内容与公开数据</h2><span>运营快捷入口</span></div><div class="card-body quick-links"><a href="#reports"><span class="quick-icon">${icon("reports")}</span><span>审核检测报告<small>${d.reports.draft} 份待审核，${d.reports.published} 份已公开</small></span>${icon("arrow")}</a><a href="#announcements"><span class="quick-icon">${icon("announcements")}</span><span>发布网站公告<small>设置展示范围、置顶与生效时间</small></span>${icon("arrow")}</a><a href="#ads"><span class="quick-icon">${icon("ads")}</span><span>管理广告位置<small>首页推荐 / 内容横幅 / 页尾</small></span>${icon("arrow")}</a></div></section></div><div>${queueCard(d.queues)}<section class="card"><div class="card-head"><h2>今日检测预算</h2><span>${d.day}</span></div><div class="card-body"><div class="usage-row"><div class="usage-label"><span>调用次数</span><small>${fmt(d.usage.calls)} / ${limitText(d.settings.daily_calls)}</small></div>${budgetBar(d.usage.calls, d.settings.daily_calls)}</div><div class="usage-row"><div class="usage-label"><span>Token 用量</span><small>${fmt(d.usage.tokens)} / ${limitText(d.settings.daily_tokens)}</small></div>${budgetBar(d.usage.tokens, d.settings.daily_tokens)}</div><p class="usage-note">${d.usage.estimated_calls ? `${d.usage.estimated_calls} 次未返回用量，按预留上限计入。` : "优先使用接口返回的实际用量。"}0 表示该项无上限，用量仍持续统计；设置了上限的项目达到上限后停止新调用，每天北京时间零点重新统计。</p></div></section><section class="card"><div class="card-head"><h2>最近操作</h2><span>操作日志</span></div><div class="card-body">${d.audit.slice(0, 7).map((r) => `<div class="activity"><i class="dot"></i><span>${esc(activityText(r.action))}<small class="sub muted"> · ${esc(r.actor)}</small></span><time>${date(r.at)}</time></div>`).join("") || '<p>暂无操作记录</p>'}</div></section></div></div>`;
   }
@@ -411,7 +419,7 @@ const Admin = (() => {
       const needsStations = ["dashboard", "jobs", "reports", "schedules", "proposals", "stations"].includes(page);
       const needsTests = ["dashboard", "jobs", "reports", "schedules"].includes(page);
       const stationsReady = needsStations ? lookup("stations", page === "stations") : null;
-      const moduleQuery = ["test-usage", "share-stats", "members", "lottery", "applications", "station-traffic", "ad-analytics"].includes(page);
+      const moduleQuery = ["test-usage", "share-stats", "members", "point-codes", "lottery", "applications", "station-traffic", "ad-analytics"].includes(page);
       const dataReady = moduleQuery ? modules.then(() => ticket === state.ticket && state.user ? pageData(page) : null)
         : page === "stations" ? stationsReady : pageData(page);
       const [data, stations, tests] = await Promise.all([dataReady, stationsReady, needsTests ? lookup("test-options") : null, modules]);
@@ -434,6 +442,10 @@ const Admin = (() => {
       else if (state.route === "mail") { shell(AdminMail.render(data)); AdminMail.mount(app, { api, input, select, toast, refresh: loadPage }); }
       else if (state.route === "applications") { shell(AdminApplications.render(data)); AdminApplications.mount(app, { api, openDialog, input, area, select, toast, refresh: loadPage }); }
       else if (state.route === "members") { shell(AdminMembers.render(data)); AdminMembers.mount(app, { api, openDialog, input, area, select, imageField, toast, refresh: loadPage }); }
+      else if (page === "point-codes") {
+        shell(AdminPointCodes.render(data, esc, icon));
+        AdminPointCodes.mount(app, data, { api, openDialog, input, toast, refresh: loadPage });
+      }
       else if (state.route === "lottery") { shell(AdminLottery.render(data)); AdminLottery.mount(app, { api, openDialog, input, area, select, toast, refresh: loadPage }); }
       else if (state.route === "sponsors") { shell(AdminSponsors.render(data)); AdminSponsors.mount(app, { api, openDialog, input, toast, refresh: loadPage }); }
       else if (state.route === "station-traffic") { shell(AdminStationTraffic.render(data)); AdminStationTraffic.mount(app, { refresh: loadPage }); }
@@ -480,7 +492,31 @@ const Admin = (() => {
     ++state.ticket;
     lookups.clear();
     state.rows = []; state.stations = []; state.tests = [];
-    app.innerHTML = `<div class="auth-page"><section class="auth-art"><a class="admin-brand" href="/"><img src="/assets/favicon-32.png" alt=""><span><strong>ModelTool</strong><small>OPERATIONS CONSOLE</small></span></a><h1>每一份公开结果，<br>都有据可查。</h1><p>管理中转站、安排检测、审核报告。<br>让网站运营有条不紊。</p><footer>MODELTOOL · 运营工作空间</footer></section><div class="auth-form-wrap"><form class="auth-form" id="auth-form" data-setup="${setup}"><div class="eyebrow">${setup ? "FIRST TIME SETUP" : "WELCOME BACK"}</div><h2>${setup ? "初始化运营后台" : "登录运营后台"}</h2><p>${setup ? "创建自己的管理员账户。初始化仅需完成一次，请妥善保管密码。" : "使用管理员账户继续，登录有效期为 8 小时。"}</p>${setup ? state.setupToken ? `<input type="hidden" name="token" value="${esc(state.setupToken)}">` : input("token", "初始化口令", "", "password", "", 'required autocomplete="off"') : ""}${input("username", "管理员用户名", "", "text", setup ? "3–64 个英文字母、数字、下划线或点" : "", 'required autocomplete="username" pattern="[a-zA-Z0-9_.-]{3,64}"')}${input("password", "密码", "", "password", setup ? "至少 12 个字符，请妥善保管。" : "", `required minlength="12" maxlength="128" autocomplete="${setup ? "new-password" : "current-password"}"`)}<div class="error-box" role="alert"></div><button class="btn primary" type="submit">${setup ? "创建管理员并进入" : "登录"} ${icon("arrow")}</button><a class="backlink" href="/">← 返回网站首页</a></form></div></div>`;
+    app.innerHTML = `<div class="auth-page"><section class="auth-art"><a class="admin-brand" href="/"><img src="/assets/favicon-32.png" alt=""><span><strong>ModelTool</strong><small>OPERATIONS CONSOLE</small></span></a><h1>每一份公开结果，<br>都有据可查。</h1><p>管理中转站、安排检测、审核报告。<br>让网站运营有条不紊。</p><footer>MODELTOOL · 运营工作空间</footer></section><div class="auth-form-wrap"><form class="auth-form" id="auth-form" data-setup="${setup}"><div class="eyebrow">${setup ? "FIRST TIME SETUP" : "WELCOME BACK"}</div><h2>${setup ? "初始化运营后台" : "登录运营后台"}</h2><p>${setup ? "创建自己的管理员账户。初始化仅需完成一次，请妥善保管密码。" : "使用管理员账户继续，登录有效期为 8 小时。"}</p>${setup ? state.setupToken ? `<input type="hidden" name="token" value="${esc(state.setupToken)}">` : input("token", "初始化口令", "", "password", "", 'required autocomplete="off"') : ""}${input("username", "管理员用户名", "", "text", setup ? "3–64 个英文字母、数字、下划线或点" : "", 'required autocomplete="username" pattern="[a-zA-Z0-9_.-]{3,64}"')}
+      <div class="field">
+        <label for="f-password">密码</label>
+        <div class="auth-password">
+          <input id="f-password" name="password" type="password" required minlength="12" maxlength="128"
+            autocomplete="${setup ? "new-password" : "current-password"}" spellcheck="false" autocapitalize="none">
+          <button type="button" aria-controls="f-password" aria-label="显示密码" title="显示密码">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+              <circle cx="12" cy="12" r="3"/>
+              <path class="eye-slash" d="M3 3l18 18"/>
+            </svg>
+          </button>
+        </div>
+        ${setup ? "<small>至少 12 个字符，请妥善保管。</small>" : ""}
+      </div>
+      <div class="error-box" role="alert"></div><button class="btn primary" type="submit">${setup ? "创建管理员并进入" : "登录"} ${icon("arrow")}</button><a class="backlink" href="/">← 返回网站首页</a></form></div></div>`;
+    const password = app.querySelector("#f-password");
+    const toggle = app.querySelector(".auth-password button");
+    toggle.addEventListener("click", () => {
+      const show = password.type === "password";
+      password.type = show ? "text" : "password";
+      toggle.title = show ? "隐藏密码" : "显示密码";
+      toggle.setAttribute("aria-label", toggle.title);
+    });
     document.title = (setup ? "初始化后台" : "管理员登录") + " · ModelTool";
   }
   function serialize(form, kind) {
@@ -686,6 +722,7 @@ const Admin = (() => {
     finally { el.disabled = false; syncBulkSelection(); }
   }
   editor.addEventListener("close", () => {
+    if (!editor.open && editor.querySelector("[data-point-code-dialog]")) editor.replaceChildren();
     if (typeof AdminSelect !== "undefined") AdminSelect.close();
     if (typeof AdminApplications !== "undefined") AdminApplications.clearCredentials(editor);
   });

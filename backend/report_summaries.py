@@ -20,6 +20,7 @@ def install(con):
     """)
     con.execute(f"CREATE INDEX IF NOT EXISTS report_summaries_kind ON report_summaries({REPORT_KIND})")
     from .public_report_feed import PUBLISHED, PUBLIC_ARTWORK, REPORT_DAY, REPORT_TIME, STATION_ID
+    con.execute(f"CREATE INDEX IF NOT EXISTS report_summaries_station ON report_summaries({STATION_ID})")
     con.execute(f"""CREATE INDEX IF NOT EXISTS report_summaries_public_art
         ON report_summaries({REPORT_TIME} DESC, updated DESC, id DESC, {STATION_ID}, model,
                             json_extract(data,'$.demo'), json_extract(data,'$.result.artwork.mode'))

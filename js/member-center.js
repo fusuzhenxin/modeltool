@@ -138,6 +138,10 @@ const MemberCenter = (() => {
     const days=state.center?.week||Array.from({length:7},(_,i)=>({date:`第 ${i+1} 天`,checked_in:false}));
     return `<section class="mc-panel mc-checkin"><div class="mc-section-head"><div><span class="mc-section-kicker">每天一点点</span><h2>每日签到 <span>+${points} 积分</span></h2><p>按北京时间每日更新，记得来领取今天的积分。</p></div><button class="mc-btn ${ready?'mc-success':'mc-primary'}" type="button" data-mc="checkin" ${ready?'disabled':''}>${icon(ready?'check':'calendar')}${ready?'今天已签到':logged()?'领取今日积分':'登录并签到'}</button></div><div class="mc-checkin-week">${days.map((d,i)=>`<div class="${d.checked_in?'is-checked':''} ${state.center?.today===d.date?'is-today':''}"><span>${state.center?d.date.slice(5).replace('-','/'):d.date}</span><b>${d.checked_in?icon('check'):icon('coin')}</b><small>${d.checked_in?'已领取':'+'+points}</small></div>`).join('')}</div></section>`;
   }
+  function pointCodeEntry() {
+    if(!logged())return '';
+    return `<section class="mc-panel mc-point-code"><div class="mc-section-head"><div><span class="mc-section-kicker">论坛活动</span><h2>${icon('spark')}兑换积分码</h2><p>输入活动中获得的兑换码，积分会立即存入当前账号。每个兑换码只能使用一次。</p></div></div><form id="mc-point-code-form"><label for="mc-point-code">积分兑换码</label><div class="mc-point-code-row"><input id="mc-point-code" name="code" inputmode="text" autocomplete="off" maxlength="80" placeholder="例如 MT-AB12CD34-EF56GH78" required><button class="mc-btn mc-primary" type="submit">立即兑换</button></div><p class="mc-point-code-status" role="status" aria-live="polite"></p></form></section>`;
+  }
   function featuredTasks() {
     const r=state.catalog.rules,p=state.center?.progress||{};
     const card=(type,points,limit,used,title,kicker,description,action,label,unit)=>{
@@ -194,7 +198,7 @@ const MemberCenter = (() => {
     const root=document.getElementById('member-center');if(!root)return;
     root.setAttribute('aria-busy','false');
     if(state.error&&!state.catalog){root.innerHTML=`<div class="mc-panel mc-empty"><h2>暂时无法加载</h2><p>${E(state.error)}</p><button class="mc-btn mc-primary" data-mc="retry">重新加载</button></div>`;return;}
-    root.innerHTML=root.dataset.login==='true'?renderLogin():`<div class="mc-layout">${profile()}<div class="mc-main">${state.tab==='overview'?lotteryEntry()+hero()+featuredTasks()+checkin()+tasks()+shop():records()}${rules()}</div></div><dialog class="mc-confirm" id="mc-confirm"><form method="dialog"><button class="mc-modal-close" aria-label="关闭兑换确认">×</button></form><div id="mc-confirm-body"></div></dialog>`;
+    root.innerHTML=root.dataset.login==='true'?renderLogin():`<div class="mc-layout">${profile()}<div class="mc-main">${state.tab==='overview'?lotteryEntry()+hero()+featuredTasks()+checkin()+pointCodeEntry()+tasks()+shop():records()}${rules()}</div></div><dialog class="mc-confirm" id="mc-confirm"><form method="dialog"><button class="mc-modal-close" aria-label="关闭兑换确认">×</button></form><div id="mc-confirm-body"></div></dialog>`;
     countdown();
   }
   async function refresh(){state.error='';await load();paint();}
@@ -263,6 +267,14 @@ const MemberCenter = (() => {
         event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]');button.disabled=true;
         try{const f=new FormData(form),data=await api('profile','PUT',{name:f.get('name'),bio:f.get('bio')});await refresh();toast(data.points?'资料已保存，+'+data.points+' 积分':'资料已保存');}
         catch(error){form.querySelector('.mc-profile-error').textContent=error.message;button.disabled=false;}
+      }
+      if(event.target.id==='mc-point-code-form'){
+        event.preventDefault();
+        const form=event.target,button=form.querySelector('[type=submit]'),note=form.querySelector('.mc-point-code-status');
+        button.disabled=true;note.textContent='正在核验兑换码…';note.classList.remove('is-error');
+        try{const data=await api('points/redeem','POST',{code:form.elements.code.value.trim()});form.reset();await refresh();toast(`兑换成功，+${format(data.points)} 积分`);}
+        catch(error){note.textContent=error.message;note.classList.add('is-error');}
+        finally{button.disabled=false;}
       }
     });
     root.addEventListener('click',event=>{

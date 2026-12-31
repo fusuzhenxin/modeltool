@@ -195,7 +195,7 @@ def register_bulk(app, db, session, prepare_schedule):
                             record_event(db, key, row, None, user["username"], con, "deleted")
                         if kind == "stations":
                             in_use = con.execute("SELECT 1 FROM jobs WHERE station_id=? AND status IN ('queued','running')", (key,)).fetchone()
-                            has_reports = any(r["station_id"] == key for r in db.list("reports", con))
+                            has_reports = con.execute("SELECT 1 FROM report_summaries WHERE json_extract(data,'$.station_id')=? LIMIT 1", (key,)).fetchone()
                             has_plans = any(r["station_id"] == key for r in db.list("schedules", con))
                             if in_use or has_reports or has_plans:
                                 raise ValueError("有关联任务、计划或报告，请改为隐藏或暂停")

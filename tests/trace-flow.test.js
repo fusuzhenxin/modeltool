@@ -124,6 +124,8 @@ test("断网后刷新，手动与 API 复用完整缓存，恢复联网自动取
   await c.Trace.loadBank();
   assert.equal(checks, 2);
   assert.match(c.Trace.referenceInfo().notice, /已校验/);
+  // Keep the requested sample lengths identical; only the bank source should vary.
+  c.Trace.manual().challenges = first.Trace.manual().challenges;
   c.Trace.manual().answers = first.Trace.manual().answers;
   c.Api.complete = async () => answer(1);
   const [manual, api] = await Promise.all([c.Trace.analyzeManual(), c.Trace.run(bank.models[0].id)]);
@@ -240,6 +242,70 @@ test("四个新增型号在 API 和手动检测中使用同一份指纹库", asy
     assert.equal(manual.baseline_model, id);
     assert.equal(api.prediction, manual.prediction);
     assert.equal(api.probability, manual.probability);
+  }
+});
+
+test("请求名只适配唯一的同型号写法，不套用合并参考、日期版本或推理档位", () => {
+  const { Api } = client();
+  const resolve = (id, ...discoveredModels) => Api.requestModel({discoveredModels}, id);
+  for (const [alias, id] of Object.entries(bank.aliases)) {
+    if (alias === "gpt-6.1-sol" || alias.endsWith("-20251001")) {
+      assert.equal(resolve(id, alias), id);
+      assert.equal(resolve(alias, id), alias);
+    } else {
+      assert.equal(resolve(id, alias), alias);
+      assert.equal(resolve(alias, id), id);
+      assert.equal(resolve(id, alias, id), id);
+    }
+  }
+  const id = "claude-sonnet-5.6";
+  assert.equal(resolve(id, "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6-thinking", "custom/claude-sonnet-5-6"), id);
+  assert.equal(resolve(id, "claude-sonnet-5-6", "anthropic/claude-sonnet-5.6"), id);
+  assert.equal(resolve(id, "anthropic/claude-sonnet-5-6"), "anthropic/claude-sonnet-5-6");
+});
+
+test("指纹 API 按目录适配，或在首次 404 明确给出同型号时纠正一次，三份样本始终同名", async () => {
+  const id = "claude-sonnet-5.6", actual = "claude-sonnet-5-6";
+  const c = client(Array.from({length:6}, () => ({prompt:"fixed", expected_count:330})));
+  const cfg = c.context.Store.api();
+  c.context.Store.api = () => cfg;
+  c.context.localStorage = { setItem(k, v) { this[k] = v; }, getItem(k) { return this[k]; } };
+  c.context.location = { protocol:"https:", origin:"https://fixture.invalid" };
+  Object.assign(c.context.UI, {gatewayWait: () => "", platformStop: () => ""});
+  const files = c.context.fetch, calls = [];
+  let reply;
+  c.context.fetch = async (url, options) => {
+    if (!url.endsWith("/api/chat")) return files(url);
+    calls.push(JSON.parse(options.body).payload.model);
+    return reply(calls.length);
+  };
+  const rejected = () => new Response(JSON.stringify({error:{message:"当前分组不支持该模型，请检查模型名称或更换分组。可用模型示例：claude-opus-5-6、claude-sonnet-5-6、claude-haiku-5-5（请求编号：fixture）"}}), {status:404});
+  const ok = () => new Response(JSON.stringify({choices:[{message:{content:answer(1)}}]}));
+  for (const cached of [true, false]) {
+    calls.length = 0;
+    cfg.discoveredModels = cached ? ["claude-opus-5-6", actual] : [];
+    reply = n => !cached && n === 1 ? rejected() : ok();
+    const result = await c.Trace.run(id);
+    assert.deepEqual(calls, [...(cached ? [] : [id]), actual, actual, actual]);
+    assert.equal(result.claimed, id);
+    assert.equal(result.baseline_model, id);
+    assert.equal(result.used_outputs, 3);
+    assert.equal(c.Trace.historyRecords()[0].result.requested_model, actual);
+    assert.match(c.Trace.resultHtml(result), /实际请求 ID：claude-sonnet-5-6/);
+  }
+  calls.length = 0;
+  reply = n => n === 1 ? ok() : rejected();
+  const partial = await c.Trace.run(id);
+  assert.deepEqual(calls, [id, id]);
+  assert.equal(partial.used_outputs, 1);
+  reply = rejected;
+  for (const [selected, override, expected] of [
+    ["claude-fable-5.2", "", ["claude-fable-5.2"]], [id, "", [id, actual]], [id, id, [id]]
+  ]) {
+    calls.length = 0;
+    cfg.modelOverride = override;
+    await assert.rejects(c.Trace.run(selected), /404：当前分组不支持该模型/);
+    assert.deepEqual(calls, expected);
   }
 });
 

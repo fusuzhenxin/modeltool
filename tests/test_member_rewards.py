@@ -186,3 +186,101 @@ class RewardTests(unittest.TestCase):
         self.assertEqual(self.admin.get('/api/admin/members?section=members&q=nonexistent').json()['counts']['members'],0)
         self.assertEqual(self.admin.get('/api/admin/members?section=ledger&member_id='+member).json()['counts']['ledger'],2)
         self.assertEqual(self.admin.get('/api/admin/members?section=ledger&member_id=not-owner').json()['counts']['ledger'],0)
+
+    def test_point_code_shared_between_two_members_only_credits_one(self):
+        self.login()
+        issue = '/api/admin/members/point-codes'
+        self.assertEqual(self.client.post(issue, json={'points': 17}).status_code, 401)
+        self.assertEqual(self.admin.post(issue, headers=self.ah, json={'points': 17, 'count': 501}).status_code, 422)
+        code = self.admin.post(issue, headers=self.ah, json={'points': 17}).json()['codes'][0]
+        with TestClient(self.app, base_url='http://127.0.0.1') as other:
+            self.login('second@example.com', other)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda client: self.member_post('points/redeem', {'code': code.lower()}, client),
+                                        [self.client, other]))
+            self.assertEqual(sorted(r.status_code for r in results), [200, 409])
+            balances = [client.get('/api/member/center').json()['member']['balance'] for client in [self.client, other]]
+            self.assertEqual(sorted(balances), [100, 117])
+        with self.db.connect() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM member_ledger WHERE event_key LIKE 'point-code:%'").fetchone()[0], 1)
+
+    def test_point_code_admin_management_and_batch_copy(self):
+        self.login()
+        path = '/api/admin/members/point-codes'
+        create = self.admin.post(path, headers=self.ah, json={'points': 25, 'count': 4, 'prefix': 'FORUM'}).json()
+        codes = create['codes']
+        self.admin.post(path, headers=self.ah, json={'points': 50})
+        listing = self.admin.get(path, params={'batch_id': create['batch_id']}).json()
+        self.assertEqual(listing['total'], 4)
+        self.assertNotIn(codes[0], json.dumps(listing))
+        ids = [row['id'] for row in listing['items']]
+        actions = path + '/actions'
+        batch = path + '/batches/' + create['batch_id'] + '/copy'
+        def act(action, keys):
+            return self.admin.post(actions, headers=self.ah, json={'action': action, 'ids': keys})
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.post(batch, json={}).status_code, 401)
+        self.assertEqual(self.admin.post(actions, json={'action':'view','ids':ids[:1]}).status_code, 403)
+        self.assertEqual(act('view', ids[:1]).json()['codes'], codes[:1])
+        self.assertEqual(act('disable', ids[:2]).status_code, 200)
+        self.assertEqual(self.member_post('points/redeem', {'code': codes[0]}).status_code, 404)
+        self.assertEqual(act('copy', ids).status_code, 409)
+        self.assertEqual(act('enable', ids[1:2]).status_code, 200)
+        self.assertEqual(self.member_post('points/redeem', {'code': codes[1]}).status_code, 200)
+        self.assertEqual(act('delete', ids[1:]).status_code, 409)
+        self.assertEqual(act('disable', ids[1:]).status_code, 409)
+        self.assertEqual(act('enable', ids[:2]).status_code, 409)
+        self.assertEqual(self.admin.post(batch, headers=self.ah, json={}).json()['codes'], codes[2:])
+        self.assertEqual(act('copy', ids[2:][::-1]).json()['codes'], codes[2:][::-1])
+        record = self.admin.get(path, params={'status':'used', 'q':'person@example.com'}).json()
+        self.assertEqual(record['total'], 1)
+        self.assertTrue(record['items'][0]['used_at'])
+        self.assertEqual(record['items'][0]['member_email'], 'person@example.com')
+        second = self.admin.get(path, params={'q':'forum', 'page_size':2, 'page':2}).json()
+        self.assertEqual(second['counts'], {'all':4, 'unused':2, 'used':1, 'disabled':1})
+        self.assertEqual([row['id'] for row in second['items']], ids[2:])
+        self.assertEqual(act('delete', [ids[0], ids[2]]).status_code, 200)
+        self.assertEqual(act('view', ids[:1]).status_code, 409)
+        self.assertEqual(self.member_post('points/redeem', {'code': codes[2]}).status_code, 404)
+        self.assertEqual(self.client.get('/api/member/center').json()['member']['balance'], 125)
+        with self.db.connect() as con:
+            log = str([tuple(row) for row in con.execute('SELECT action,target FROM audit')])
+            self.assertFalse(any(code in log for code in codes))
+
+    def test_existing_point_codes_survive_upgrade_and_restart(self):
+        from backend.members import install
+        self.login()
+        path = '/api/admin/members/point-codes'
+        codes = self.admin.post(path, headers=self.ah, json={'points':9,'count':2}).json()['codes']
+        self.member_post('points/redeem', {'code':codes[0]})
+        with self.db.connect(write=True) as con:
+            con.executescript('''
+                ALTER TABLE member_point_codes RENAME TO before_upgrade;
+                CREATE TABLE member_point_codes AS SELECT id,code_hash,cipher,points,created,used_by,used_at FROM before_upgrade;
+                DROP TABLE before_upgrade;
+            ''')
+        install(self.db)
+        batch = self.admin.get(path).json()['batches'][0]['batch_id']
+        install(self.db)
+        self.assertEqual(self.admin.post(path+'/batches/'+batch+'/copy',headers=self.ah,json={}).json()['codes'], codes[1:])
+        self.assertEqual(self.member_post('points/redeem', {'code':codes[0]}).status_code, 409)
+        self.assertEqual(self.member_post('points/redeem', {'code':codes[1]}).status_code, 200)
+
+    def test_point_codes_are_generated_once_and_redeemed_once(self):
+        self.login()
+        response = self.admin.post('/api/admin/members/point-codes', headers=self.ah,
+                                   json={'points': 250, 'count': 2, 'prefix': 'forum'})
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload['count'], 2)
+        self.assertTrue(all(code.startswith('FORUM-') for code in payload['codes']))
+        self.assertNotIn(payload['codes'][0], self.db.path.read_bytes().decode('latin1'))
+        first = self.member_post('points/redeem', {'code': payload['codes'][0]})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()['points'], 250)
+        self.assertEqual(self.client.get('/api/member/center').json()['member']['balance'], 350)
+        self.assertEqual(self.member_post('points/redeem', {'code': payload['codes'][0]}).status_code, 409)
+        self.assertEqual(self.member_post('points/redeem', {'code': 'MT-NOT-REAL'}).status_code, 404)
+        listing = self.admin.get('/api/admin/members/point-codes', headers=self.ah).json()
+        self.assertEqual(listing['total'], 2)
+        self.assertTrue(any(item['used'] for item in listing['items']))

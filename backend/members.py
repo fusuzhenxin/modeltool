@@ -22,6 +22,67 @@ RULES = {'welcome_points': 30, 'checkin_points': 10, 'invite_points': 20,
          'test_points': 5, 'test_daily_limit': 3, 'profile_points': 10}
 
 
+class PointCodeRedeem(StrictModel):
+    code: str = Field(min_length=8, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
+
+    @field_validator('code')
+    @classmethod
+    def normalized_code(cls, value):
+        return value.strip().upper()
+
+
+class PointCodeIssue(StrictModel):
+    points: int = Field(ge=1, le=1000000)
+    count: int = Field(default=1, ge=1, le=500)
+    prefix: str = Field(default='MT', max_length=12, pattern=r'^[A-Za-z0-9_-]*$')
+
+    @field_validator('prefix')
+    @classmethod
+    def normalized_prefix(cls, value):
+        return value.strip().upper()
+
+
+class PointCodeAction(StrictModel):
+    action: Literal['view', 'copy', 'disable', 'enable', 'delete']
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+    @field_validator('ids')
+    @classmethod
+    def unique_ids(cls, ids):
+        if len(set(ids)) != len(ids) or any(not key or len(key) > 64 for key in ids):
+            raise ValueError('请选择不重复的兑换码')
+        return ids
+
+
+def point_code_hint(code):
+    prefix, _, tail = code.rpartition('-')
+    head = prefix.rpartition('-')[0]
+    return (head + '-' if head else '') + '••••••••-••••' + tail[-4:]
+
+
+def upgrade_point_codes(db):
+    with db.connect(write=True) as con:
+        columns = {r['name'] for r in con.execute('PRAGMA table_info(member_point_codes)')}
+        if 'disabled' not in columns:
+            con.execute('ALTER TABLE member_point_codes ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
+        if 'batch_id' not in columns:
+            con.execute("ALTER TABLE member_point_codes ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''")
+        if 'hint' not in columns:
+            con.execute("ALTER TABLE member_point_codes ADD COLUMN hint TEXT NOT NULL DEFAULT ''")
+        con.execute('CREATE INDEX IF NOT EXISTS member_point_batch ON member_point_codes(batch_id,created DESC)')
+        # Older releases stored one timestamp per code. Group adjacent rows only for browsing.
+        previous, last, size = None, 0, 0
+        for row in con.execute("""SELECT id, cipher, points, created FROM member_point_codes
+                                  WHERE batch_id='' ORDER BY created, rowid"""):
+            hint = point_code_hint(db.decrypt(row['cipher']))
+            group = (row['points'], hint[:-4])
+            if group != previous or row['created'] - last > 1 or size >= 500:
+                batch_id, size = 'old-' + ident(), 0
+            previous, last, size = group, row['created'], size + 1
+            con.execute('UPDATE member_point_codes SET batch_id=?,hint=? WHERE id=?',
+                        (batch_id, hint, row['id']))
+
+
 def mailbox_address(value):
     email=mailing.email_address(value).lower()
     local,domain=email.split('@')
@@ -211,11 +272,19 @@ def install(db):
                 points INTEGER NOT NULL DEFAULT 0, UNIQUE(member_id,ad_id,day)
             );
             CREATE INDEX IF NOT EXISTS member_ad_visits_created ON member_ad_visits(created);
+            CREATE TABLE IF NOT EXISTS member_point_codes (
+                id TEXT PRIMARY KEY, code_hash TEXT UNIQUE NOT NULL, cipher TEXT NOT NULL,
+                points INTEGER NOT NULL CHECK(points>0), created REAL NOT NULL,
+                used_by TEXT, used_at REAL, disabled INTEGER NOT NULL DEFAULT 0,
+                batch_id TEXT NOT NULL DEFAULT '', hint TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS member_point_codes_created ON member_point_codes(created DESC);
         ''')
         if 'invite_code' not in {r['name'] for r in con.execute('PRAGMA table_info(member_codes)')}:
             con.execute("ALTER TABLE member_codes ADD COLUMN invite_code TEXT NOT NULL DEFAULT ''")
         if 'required_successes' not in {r['name'] for r in con.execute('PRAGMA table_info(member_tests)')}:
             con.execute('ALTER TABLE member_tests ADD COLUMN required_successes INTEGER NOT NULL DEFAULT 3')
+    upgrade_point_codes(db)
 
 
 def reward_rules(db, con):
@@ -281,6 +350,13 @@ def register(app, db, admin_session, mail_sender=None):
             if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lottery_rewards'").fetchone() and con.execute('SELECT 1 FROM lottery_rewards WHERE fingerprint=?',(fingerprint,)).fetchone():
                 raise HTTPException(409,'有兑换码已用于抽奖奖池，本次未保存')
             con.execute('INSERT INTO member_prize_codes VALUES(?,?,?,?,NULL)',(ident(),key,fingerprint,db.encrypt(code)))
+
+    def point_code_hash(code):
+        return hmac.new(secret, ('points:' + code).encode(), hashlib.sha256).hexdigest()
+
+    def new_point_code(prefix):
+        head = (prefix + '-') if prefix else ''
+        return head + '-'.join([secrets.token_hex(4).upper(), secrets.token_hex(4).upper()])
 
     def session(request: Request):
         with db.connect() as con:
@@ -597,6 +673,116 @@ def register(app, db, admin_session, mail_sender=None):
             con.execute('INSERT INTO member_redemptions VALUES(?,?,?,?,?,?,?,?,?,?)',
                         (key,member['member_id'],spec.prize_id,prize['title'],prize['cost'],'delivered' if code else 'pending',code['cipher'] if code else '',prize['instructions'],spec.request_id,now()))
             return redemption(con.execute('SELECT * FROM member_redemptions WHERE id=?', (key,)).fetchone())
+
+    @app.post('/api/member/points/redeem')
+    def redeem_point_code(spec: PointCodeRedeem, member=Depends(session)):
+        with db.connect(write=True) as con:
+            require_active(con, member)
+            row = con.execute('SELECT * FROM member_point_codes WHERE code_hash=?', (point_code_hash(spec.code),)).fetchone()
+            if not row or row['disabled']:
+                raise HTTPException(404, '积分兑换码不存在或已失效')
+            if row['used_by']:
+                raise HTTPException(409, '这个积分兑换码已经使用过了')
+            current = now()
+            updated = con.execute('UPDATE member_point_codes SET used_by=?,used_at=? WHERE id=? AND used_by IS NULL AND disabled=0',
+                                  (member['member_id'], current, row['id'])).rowcount
+            if not updated:
+                raise HTTPException(409, '这个积分兑换码已经使用过了')
+            credit(con, member['member_id'], row['points'], '兑换积分码', 'point-code:' + row['id'])
+            balance = con.execute('SELECT balance FROM member_accounts WHERE id=?', (member['member_id'],)).fetchone()[0]
+        return {'ok': True, 'points': row['points'], 'balance': balance}
+
+    @app.post('/api/admin/members/point-codes')
+    def issue_point_codes(spec: PointCodeIssue, user=Depends(admin_session)):
+        generated = []
+        batch_id = ident()
+        with db.connect(write=True) as con:
+            created = now()
+            for _ in range(spec.count):
+                for _attempt in range(10):
+                    code = new_point_code(spec.prefix)
+                    if not con.execute('SELECT 1 FROM member_point_codes WHERE code_hash=?', (point_code_hash(code),)).fetchone():
+                        break
+                else:
+                    raise HTTPException(500, '生成积分兑换码失败，请稍后重试')
+                con.execute('INSERT INTO member_point_codes(id,code_hash,cipher,points,created,batch_id,hint) VALUES(?,?,?,?,?,?,?)',
+                            (ident(), point_code_hash(code), db.encrypt(code), spec.points, created, batch_id, point_code_hint(code)))
+                generated.append(code)
+            db.audit(user['username'], 'member_point_codes_issued', f'{spec.points}x{spec.count}', con)
+        return {'ok': True, 'points': spec.points, 'count': len(generated), 'codes': generated, 'batch_id': batch_id}
+
+    @app.get('/api/admin/members/point-codes')
+    def list_point_codes(status: Literal['all','unused','used','disabled'] = 'all',
+                         batch_id: str = Query(default='', max_length=64), q: str = Query(default='', max_length=100),
+                         page: int = Query(default=1, ge=1, le=100000), page_size: int = Query(default=50, ge=1, le=200),
+                         user=Depends(admin_session)):
+        filters = {'all': '1', 'unused': 'c.used_by IS NULL AND c.disabled=0',
+                   'used': 'c.used_by IS NOT NULL', 'disabled': 'c.disabled=1'}
+        where, args = ' WHERE 1', []
+        account = ' LEFT JOIN member_accounts a ON a.id=c.used_by'
+        if batch_id:
+            where += ' AND c.batch_id=?'
+            args.append(batch_id)
+        if q.strip():
+            where += """ AND (instr(c.hint,upper(?)) OR instr(lower(a.email),lower(?))
+                         OR instr(lower(a.name),lower(?)) OR CAST(c.points AS TEXT)=?)"""
+            args.extend([q.strip()] * 4)
+        with db.connect() as con:
+            con.execute('BEGIN')
+            counts = dict(con.execute("""SELECT COUNT(*) AS 'all', COUNT(c.used_by) AS used,
+                                      COUNT(CASE WHEN c.disabled=1 THEN 1 END) AS disabled
+                                      FROM member_point_codes c""" + (account if q.strip() else '') + where, args).fetchone())
+            counts['unused'] = counts['all'] - counts['used'] - counts['disabled']
+            total = counts[status]
+            page = min(page, max(1, (total + page_size - 1) // page_size))
+            rows = [dict(row) for row in con.execute("""SELECT c.id,c.points,c.created,c.batch_id,c.used_by,c.used_at,
+                c.disabled,c.hint AS code,a.name AS member_name,a.email AS member_email FROM member_point_codes c"""
+                + account + where + ' AND ' + filters[status] + ' ORDER BY c.created DESC,c.rowid LIMIT ? OFFSET ?',
+                [*args, page_size, (page - 1) * page_size])]
+            for row in rows:
+                row['used'] = row['used_by'] is not None
+                row['status'] = 'used' if row['used'] else 'disabled' if row['disabled'] else 'unused'
+            batches = [dict(row) for row in con.execute("""SELECT batch_id,MAX(created) AS created,points,
+                COUNT(*) AS size,COUNT(CASE WHEN used_by IS NULL AND disabled=0 THEN 1 END) AS unused
+                FROM member_point_codes GROUP BY batch_id ORDER BY batch_id=? DESC,created DESC LIMIT 100""", (batch_id,))]
+        return {'items': rows, 'counts': counts, 'batches': batches, 'total': total, 'page': page, 'page_size': page_size}
+
+    @app.post('/api/admin/members/point-codes/actions')
+    def manage_point_codes(spec: PointCodeAction, user=Depends(admin_session)):
+        action, ids = spec.action, spec.ids
+        marks = ','.join('?' for _ in ids)
+        with db.connect(write=True) as con:
+            rows = {r['id']: r for r in con.execute(
+                f'SELECT id,cipher,used_by,disabled FROM member_point_codes WHERE id IN ({marks})', ids)}
+            if len(rows) != len(ids):
+                raise HTTPException(409, '部分兑换码已被删除，请刷新后重试')
+            if action == 'view' and len(ids) != 1:
+                raise HTTPException(422, '一次只能查看一个兑换码')
+            if action != 'view' and any(r['used_by'] is not None for r in rows.values()):
+                raise HTTPException(409, '已使用的兑换码仅可查看，请刷新后重新选择')
+            if action in ('disable', 'enable', 'copy') and any(bool(r['disabled']) != (action == 'enable') for r in rows.values()):
+                raise HTTPException(409, '兑换码状态已改变，请刷新后重新选择')
+            result = {'ok': True, 'count': len(ids)}
+            if action in ('view', 'copy'):
+                result['codes'] = [db.decrypt(rows[key]['cipher']) for key in ids]
+            elif action == 'delete':
+                con.execute(f'DELETE FROM member_point_codes WHERE id IN ({marks}) AND used_by IS NULL', ids)
+            else:
+                con.execute(f'UPDATE member_point_codes SET disabled=? WHERE id IN ({marks}) AND used_by IS NULL',
+                            [int(action == 'disable'), *ids])
+            target = ids[0] if len(ids) == 1 else f'{len(ids)} 个兑换码'
+            db.audit(user['username'], 'member_point_codes_' + action, target, con)
+        return result
+
+    @app.post('/api/admin/members/point-codes/batches/{batch_id}/copy')
+    def copy_point_code_batch(batch_id: str, user=Depends(admin_session)):
+        with db.connect(write=True) as con:
+            codes = [db.decrypt(r['cipher']) for r in con.execute("""SELECT cipher FROM member_point_codes
+                WHERE batch_id=? AND used_by IS NULL AND disabled=0 ORDER BY rowid""", (batch_id,))]
+            if not codes:
+                raise HTTPException(409, '该批次没有可用的兑换码')
+            db.audit(user['username'], 'member_point_codes_copy', f'{batch_id} · {len(codes)} 个', con)
+        return {'ok': True, 'count': len(codes), 'codes': codes}
 
     @app.get('/api/admin/members')
     def overview(section: Literal['prizes','members','redemptions','invitations','ledger']='prizes', q: str=Query(default='',max_length=100),

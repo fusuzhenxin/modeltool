@@ -1,3 +1,6 @@
+.trace-model-chip { vertical-align:middle; overflow-wrap:anywhere; }
+.trace-model-chip .m-dot.brand { border:none; background:transparent; }
+.trace-model-chip .m-dot.brand svg { width:18px; height:18px; }
 .manual-heading, .trace-tools, .trace-result-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .manual-heading { justify-content: space-between; margin-bottom: 6px; }
 .manual-heading .btn, .trace-tools .btn { display: inline-flex; align-items: center; gap: 6px; }

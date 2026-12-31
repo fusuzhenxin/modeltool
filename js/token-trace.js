@@ -48,19 +48,22 @@ const TokenTrace = (() => {
   async function run(model, cfg, onProgress) {
     const refId = referenceId(model);
     if (!refId) throw new Error("此模型版本尚无参考指纹");
-    if (Api.isAnthropic(Api.endpoint(cfg.baseUrl))) throw new Error("其他模型的参考比对需要 OpenAI 兼容接口，请使用对应的 /v1 地址");
+    const baseUrl = Api.endpoint(cfg.baseUrl, cfg.protocol);
+    if (Api.isAnthropic(baseUrl)) throw new Error("其他模型的参考比对需要 OpenAI 兼容接口，请使用对应的 /v1 地址");
+    cfg = { ...cfg, baseUrl };
     const bank = await loadBank();
     const core = TokenFingerprintCore;
     const cells = core.CELL_PRIORITY_ORDER.slice(0, 8);
     const total = cells.length * samplesPerCell;
-    const progress = (done, state) => onProgress?.({ index: done, total, valid: done, target: total, state, engine: "one-token" });
+    const progress = (done, state) => onProgress?.({ index: done, total, valid: done, target: total, state,
+      engine: "one-token", requests });
     // Try only parameter rejections; auth, quota, rate limits and network errors stop immediately.
     const strategies = [{ thinking: { type: "disabled" } }, { reasoning: { enabled: false } }, { reasoning_effort: "none" }, {}];
     let adapter = null, requests = 0;
     for (const body of strategies) {
-      progress(0, "检查推理参数");
       try {
         requests++;
+        progress(0, "检查推理参数");
         if (await call(cfg, model, cells[0], body, 16)) { adapter = body; break; }
       } catch (err) { if (err.status !== 400 && err.status !== 422) throw err; }
     }
@@ -73,8 +76,8 @@ const TokenTrace = (() => {
     const groups = new Map(cells.map((id) => [id, []]));
     for (let i = 0; i < jobs.length; i++) {
       const cellId = jobs[i];
-      progress(i, "采样中");
       requests++;
+      progress(i, "采样中");
       const text = await call(cfg, model, cellId, adapter, 16, jobs.length - i);
       groups.get(cellId).push({ ...core.normalizeAnswer(text, core.getTaskSpec(cellId).domain),
         arrivalIndex: i, latencyMs: 0, usage: null });

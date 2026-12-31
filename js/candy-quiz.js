@@ -167,7 +167,7 @@ const CandyQuiz = (() => {
       : subject.make ? UI.select("dynamic-count", dynamicCount(), dynamicCounts)
       : UI.select(count, Form.get(count, "5"), QUESTION_COUNTS);
     return `<div class="form-row candy-fields">
-      ${UI.field("选择模型", UI.select("candy-model", Form.get("candy-model"), modelOptions()))}
+      ${testModelField("candy-model")}
       ${UI.field("测试题型", UI.select("candy-subject", subject.value, subjects, format))}
       ${UI.field("题目数量", countField)}
       ${UI.field("难度等级", original ? '<div class="quiz-fixed">原题</div>' : UI.select("candy-diff", Form.get("candy-diff"), levels))}
