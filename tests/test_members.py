@@ -192,6 +192,29 @@ class MemberTests(unittest.TestCase):
         finally:other.close()
         self.assertEqual(self.admin.post('/api/admin/members/redemptions/'+first.json()['id']+'/cancel',headers=self.ah,json={}).status_code,409)
 
+    def test_long_reward_codes_survive_create_edit_restock_and_redemption(self):
+        self.login()
+        codes = ['A' * 2000, '奖' * 1999 + '🎁', 'B' * 1997 + '<&>']
+        spec = {'title': '长码奖品', 'kind': 'code', 'cost': 10, 'per_member_limit': 3}
+        key = self.prize(**spec, codes=[codes[0]])
+        path = '/api/admin/members/prizes/' + key
+        edit = self.admin.put(path, headers=self.ah, json={**spec, 'codes': [codes[1]]})
+        self.assertEqual(edit.status_code, 200, edit.text)
+        added = self.admin.post(path + '/codes', headers=self.ah, json={'codes': [codes[2]]})
+        self.assertEqual(added.status_code, 200, added.text)
+        for method, endpoint, payload in [(self.admin.post, path + '/codes', {}), (self.admin.put, path, spec)]:
+            rejected = method(endpoint, headers=self.ah, json={**payload, 'codes': ['REJECT-ME', codes[0] + 'Z']})
+            self.assertEqual(rejected.status_code, 422)
+            self.assertNotIn(codes[0], rejected.text)
+        catalog = self.client.get('/api/member/catalog')
+        self.assertEqual(catalog.json()['prizes'][0]['stock'], 3)
+        admin = self.admin.get('/api/admin/members?section=prizes')
+        for code in codes:
+            self.assertNotIn(code, admin.text + catalog.text)
+        self.assertCountEqual([self.redeem(key).json()['delivery'] for _ in codes], codes)
+        orders = self.client.get('/api/member/center').json()['redemptions']
+        self.assertCountEqual([order['delivery'] for order in orders], codes)
+
     def test_manual_fulfillment_cancel_refund_once_and_limits(self):
         self.login()
         prize=self.prize(per_member_limit=1,stock=2,cost=30)

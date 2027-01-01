@@ -28,163 +28,26 @@ const AdminLottery={
   form.addEventListener('submit',async event=>{event.preventDefault();event.stopPropagation();const button=form.querySelector('[type=submit]'),error=form.querySelector('.error-box');button.disabled=true;error.textContent='';try{const result=await save(new FormData(form));if(result?.id)this.roundId=result.id;dialog.close();dialog.classList.remove('lottery-admin-dialog');c.toast('操作已保存');await c.refresh();}catch(e){error.textContent=e.message;}finally{button.disabled=false;}});
   return form;
  },
- values(form){const value=name=>String(form.get(name)||'').trim(),number=name=>Number(form.get(name));return {title:value('title'),description:value('description'),prize_title:value('prize_title'),prize_value:value('prize_value'),prize_count:number('prize_count'),image:value('image'),sponsor:value('sponsor'),sponsor_url:value('sponsor_url'),instructions:value('instructions'),points:number('points'),per_member_limit:number('per_member_limit'),ticket_limit:number('ticket_limit'),unique_winners:form.has('unique_winners'),automatic:form.has('automatic'),delivery_kind:value('delivery_kind'),...Object.fromEntries(['opens_at','closes_at','draw_at','reveal_at'].map(key=>[key,new Date(value(key)+':00+08:00').toISOString()])),codes:this.parseCodes(value('codes')).rows.map(row=>row.value)};},
+ values(form){const value=name=>String(form.get(name)||'').trim(),number=name=>Number(form.get(name));return {title:value('title'),description:value('description'),prize_title:value('prize_title'),prize_value:value('prize_value'),prize_count:number('prize_count'),image:value('image'),sponsor:value('sponsor'),sponsor_url:value('sponsor_url'),instructions:value('instructions'),points:number('points'),per_member_limit:number('per_member_limit'),ticket_limit:number('ticket_limit'),unique_winners:form.has('unique_winners'),automatic:form.has('automatic'),delivery_kind:value('delivery_kind'),...Object.fromEntries(['opens_at','closes_at','draw_at','reveal_at'].map(key=>[key,new Date(value(key)+':00+08:00').toISOString()])),codes:AdminPrizeCodes.values(form,1000)};},
  codeEditor(append){
-  return `<div class="field al-codes">
-   <div class="al-code-bar">
-    <label for="f-codes">${append?'追加':'奖品'}兑换码 <span>每行一个</span></label>
-    <div class="al-code-counts" role="status"><span data-al-count></span><strong data-al-stock></strong></div>
-   </div>
-   <div class="al-code-input">
-    <div class="al-code-gutter" aria-hidden="true"><div></div></div>
-    <textarea name="codes" id="f-codes" rows="6" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="al-code-hint al-code-error" placeholder="粘贴兑换码，按回车分隔。空行会自动忽略。"></textarea>
-   </div>
-   <div class="al-code-bar">
-    <span id="al-code-hint">每条最多 2,000 个字符。点选任一行可切换预览。</span>
-    <button type="button" class="btn small al-preview-toggle" aria-expanded="false" aria-controls="al-code-preview" disabled>
-     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-     <span>预览中奖效果</span>
-    </button>
-   </div>
-   <div id="al-code-error" role="alert"></div>
-   <section id="al-code-preview" aria-label="中奖用户视角" hidden>
-    <div class="al-code-bar">
-     <b>中奖用户视角</b>
-     <div class="al-code-nav">
-      <button type="button" class="btn small" data-al-step="-1">上一条</button>
-      <span data-al-index aria-live="polite"></span>
-      <button type="button" class="btn small" data-al-step="1">下一条</button>
-     </div>
-    </div>
+  return AdminPrizeCodes.editor({append,limit:1000,action:'中奖',note:'仅预览本次输入，实际仅中奖者可见',receipt:`
     <div class="lt-records">
      <article>
       <div><span class="lt-record-mark is-winner">✦</span><div><h3 data-al-round-title></h3><p>NO. 000001 · 示例编号</p></div></div>
       <span class="lt-result-tag is-winner">恭喜中奖</span>
       <details class="lt-delivery" open>
        <summary>查看奖品领取内容</summary>
-       <h4></h4><pre></pre><p></p>
+       <h4></h4><pre data-al-content></pre><p></p>
       </details>
      </article>
-    </div>
-    <div class="al-code-meta"><span data-al-line></span><span>仅预览本次输入，实际仅中奖者可见</span></div>
-   </section>
-  </div>`;
- },
- parseCodes(text){
-  const rows=[],seen=new Map();
-  let valid=0,firstError='';
-  const lines=text.split(/\r?\n/);
-  for(let i=0;i<lines.length;i++){
-   const value=lines[i].trim();
-   if(!value)continue;
-   const line=i+1;
-   const length=Array.from(value).length;
-   let error='';
-   if(length>2000)error=`共 ${length} 个字符，超过 2,000 个字符`;
-   else if(/[\x00-\x1f]/.test(value))error='包含制表符或其他控制字符';
-   else if(seen.has(value))error=`与第 ${seen.get(value)} 行重复`;
-   else {seen.set(value,line);valid++;}
-   if(error&&!firstError)firstError=`第 ${line} 行${error}，请修改后再保存。`;
-   rows.push({line,value,length,error});
-  }
-  if(rows.length>1000)firstError='一次最多导入 1,000 条，请分批追加。';
-  return {rows,valid,firstError,lines:lines.length};
+    </div>`});
  },
  bindCodes(form,round){
-  const field=name=>form.elements.namedItem(name);
-  const panel=form.querySelector('.al-codes'),find=selector=>panel.querySelector(selector);
-  const codes=field('codes'),gutter=find('.al-code-gutter div');
-  const stock=find('[data-al-stock]'),toggle=find('.al-preview-toggle'),preview=find('#al-code-preview');
-  const prev=find('[data-al-step="-1"]'),next=find('[data-al-step="1"]');
-  const available=round?.available_codes||0;
-  let index=0,batch;
-  function showCode(){
-   const {rows}=batch;
-   index=Math.min(index,Math.max(rows.length-1,0));
-   const item=rows[index];
-   if(!item||panel.hidden)preview.hidden=true;
-   toggle.disabled=!item;
-   toggle.setAttribute('aria-expanded',String(!preview.hidden));
-   toggle.querySelector('span').textContent=preview.hidden?'预览中奖效果':'收起预览';
-   const content=find('pre');
-   const value=preview.hidden?'':item.value;
-   if(content.textContent!==value){
-    content.textContent=value;
-    content.scrollTop=0;
-   }
-   if(preview.hidden)return;
-   find('[data-al-index]').textContent=`${index+1} / ${rows.length}`;
-   prev.disabled=index===0;
-   next.disabled=index===rows.length-1;
+  AdminPrizeCodes.bind(form,{kind:'delivery_kind',quantity:'prize_count',available:round?.available_codes,render(find,field){
    find('[data-al-round-title]').textContent=field('title').value.trim()||'活动名称';
    find('h4').textContent=field('prize_title').value.trim()||'奖品名称';
    find('.lt-delivery p').textContent=field('instructions').value.trim();
-   const meta=find('[data-al-line]');
-   meta.textContent=`第 ${item.line} 行 · ${item.error || item.length+' 个字符'}`;
-   meta.classList.toggle('is-invalid',!!item.error);
-  }
-  function syncLines(){
-   if(!batch)return;
-   const height=parseFloat(getComputedStyle(codes).lineHeight);
-   const first=Math.floor(codes.scrollTop/height);
-   const count=Math.min(batch.lines-first,Math.ceil(codes.clientHeight/height)+1);
-   gutter.textContent=Array.from({length:count},(_,i)=>first+i+1).join('\n');
-   gutter.style.transform=`translateY(${first*height-codes.scrollTop}px)`;
-  }
-  function update(event){
-   const name=event?.target.name;
-   if(event&&!['codes','prize_count','delivery_kind','title','prize_title','instructions'].includes(name))return;
-   panel.hidden=field('delivery_kind').value!=='code';
-   codes.disabled=panel.hidden;
-   if(!batch||name==='codes'){
-    batch=AdminLottery.parseCodes(codes.value);
-    codes.setCustomValidity(batch.firstError);
-    find('#al-code-error').textContent=batch.firstError;
-    if(!codes.value)index=0;
-   }
-   if(!panel.hidden){
-    const needed=Number(field('prize_count').value);
-    const missing=needed-available-batch.valid;
-    const count=round?`库存 ${available} · 新增 ${batch.rows.length}`:`已输入 ${batch.rows.length} 条`;
-    find('[data-al-count]').textContent=count+(batch.firstError?` · 有效 ${batch.valid} 条`:'');
-    stock.hidden=!needed;
-    stock.dataset.state=batch.firstError?'error':missing>0?'short':'ready';
-    stock.textContent=batch.firstError?'请检查':missing>0?`还差 ${missing} 条`:'数量充足';
-    syncLines();
-   }
-   showCode();
-  }
-  toggle.addEventListener('click',()=>{
-   preview.hidden=!preview.hidden;
-   find('details').open=true;
-   showCode();
-   if(!preview.hidden)preview.scrollIntoView({block:'nearest'});
-  });
-  for(const button of [prev,next])button.addEventListener('click',()=>{
-   index+=Number(button.dataset.alStep);
-   find('details').open=true;
-   showCode();
-  });
-  codes.addEventListener('click',()=>{
-   const line=codes.value.slice(0,codes.selectionStart).split('\n').length;
-   const target=batch.rows.findIndex(row=>row.line===line);
-   if(target===-1)return;
-   index=target;
-   find('details').open=true;
-   showCode();
-  });
-  codes.addEventListener('scroll',syncLines);
-  const resize=new ResizeObserver(syncLines);
-  resize.observe(codes);
-  form.closest('dialog').addEventListener('close',()=>{
-   resize.disconnect();
-   codes.value='';
-   find('pre').textContent='';
-   batch=null;
-  },{once:true});
-  form.addEventListener('input',update);
-  field('delivery_kind').addEventListener('change',update);
-  update();
+  }});
  },
  edit(round){
   const c=this.context,now=Date.now()/1000,p=round||{points:20,prize_count:5,per_member_limit:3,ticket_limit:10000,delivery_kind:'code',unique_winners:true,automatic:true,opens_at:now,closes_at:now+86400,draw_at:now+93600,reveal_at:now+93600};

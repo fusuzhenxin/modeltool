@@ -169,6 +169,8 @@ test("本站排队失败独立标记，普通的上游 429 原样交给检测逻
   const instance = api();
   await assert.rejects(instance.queuedReply(response(sse({type:"error",code:"site_queue",message:"排队超时"}))),
     { code: "site_queue" });
+  const full = new Response("busy", {status:429, headers:{"X-ModelTool-Queue":"busy"}});
+  await assert.rejects(instance.readReply(full, false), {code: "site_queue"});
   const normal = await instance.queuedReply(response(envelope("busy", true, 429)));
   assert.equal(normal.status, 429);
   const phases = [];
@@ -208,6 +210,12 @@ test("502 给出可读提示，不自动重复调用", async () => {
 });
 
 test("仅在明确拒绝 stream 参数后回退一次，保留长连接转发", async () => {
+  let requests = 0;
+  await assert.rejects(api(async () => {
+    requests++;
+    return response(envelope('{"error":{"message":"upstream rejected request"}}', true, 400));
+  }).complete(options), /upstream rejected/);
+  assert.equal(requests, 1);
   const sent = [];
   const result = await api(async (_, request) => {
     const data = JSON.parse(request.body); sent.push(data);

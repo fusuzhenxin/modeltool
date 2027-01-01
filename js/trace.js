@@ -15,15 +15,13 @@ const Trace = (() => {
 
   function manualHtml() {
     const draft = manual();
-    const referenceModels = models();
-    const selectedModel = referenceModels.some((model) => model.id === draft.claimed)
-      ? draft.claimed
-      : (referenceModels[0]?.id || "");
-    const modelChoices = referenceModels.map((model) => ({
+    const selectedModel = baselineId(draft.claimed.trim());
+    const modelChoices = models().map((model) => ({
       value: model.id,
       label: model.name,
       icon: UI.modelMark(model)
     }));
+    modelChoices.unshift({ value: "", label: "请选择参考模型（可选）" });
     return `<div class="panel-bd">
       <div class="manual-intro"><div class="manual-heading"><div><span class="entry-kicker">不需要接口或密钥</span><h2>复制题目，把回答贴回来</h2></div><button class="btn btn-ghost btn-sm" type="button" data-action="reset-manual">${UI.icon("refresh")} 换一组题目</button></div><p>每道题都新开一个对话，使用同一个模型，关闭工具、联网和代码执行。题目会混合使用不同语言，请保持原文，不要翻译。只粘贴模型的数字回答。</p></div>
       <div class="manual-model-fields">
@@ -54,17 +52,33 @@ const Trace = (() => {
     node.classList.toggle("ready", accepted);
   }
 
+  function syncManualModel(panel) {
+    const claimed = manual().claimed.trim();
+    const id = baselineId(claimed);
+    const picker = panel.querySelector('[data-select-wrap="manual-model"]');
+    const selected = claimed && !id ? null : picker.querySelector(`[data-value="${CSS.escape(id)}"]`);
+    Form.set("manual-model", id);
+    picker.querySelector(".select-menu .active")?.classList.remove("active");
+    selected?.classList.add("active");
+    const label = picker.querySelector(".select-label");
+    if (selected) label.replaceChildren(...Array.from(selected.childNodes, node => node.cloneNode(true)));
+    else label.textContent = "自定义模型";
+  }
+
   function bindManual() {
     const panel = document.getElementById("trace-manual");
     if (!panel) return;
+    syncManualModel(panel);
     panel.addEventListener("input", (event) => {
       const draft = manual();
-      if (event.target.id === "manual-claimed") draft.claimed = event.target.value;
-      if (event.target.matches("[data-manual-answer]")) {
+      if (event.target.id === "manual-claimed") {
+        draft.claimed = event.target.value;
+        syncManualModel(panel);
+      } else if (event.target.matches("[data-manual-answer]")) {
         const index = Number(event.target.dataset.manualAnswer);
         draft.answers[index] = event.target.value;
         updateManualCount(index);
-      }
+      } else return;
       const error = document.getElementById("manual-error");
       if (error) error.textContent = "";
       const result = document.getElementById("trace-result");
@@ -84,7 +98,11 @@ const Trace = (() => {
     manualDraft = null;
     manual().claimed = claimed;
     const panel = document.getElementById("trace-manual");
-    if (panel) { panel.innerHTML = manualHtml(); manual().challenges.forEach((_, index) => updateManualCount(index)); }
+    if (panel) {
+      panel.innerHTML = manualHtml();
+      syncManualModel(panel);
+      manual().challenges.forEach((_, index) => updateManualCount(index));
+    }
   }
 
   async function makePayload(outputs, bank, claimed, method, detector) {
@@ -108,10 +126,16 @@ const Trace = (() => {
       throw new Error("请先粘贴至少一道有效回答。每道题下方会显示已识别的数字数量。");
     }
     const claimed = draft.claimed.trim();
-    if (typeof TestUsage !== "undefined") TestUsage.start("trace_manual");
-    const payload = await makePayload(outputs, await loadBank(true), claimed, "manual");
-    remember(payload);
-    return payload;
+    const run = typeof TestUsage !== "undefined" && TestUsage.start("trace_manual");
+    try {
+      const payload = await makePayload(outputs, await loadBank(true), claimed, "manual");
+      remember(payload);
+      if (run) TestUsage.finish(run, "success");
+      return payload;
+    } catch (error) {
+      if (run) TestUsage.finish(run, "failed");
+      throw error;
+    }
   }
 
   function generateChallenges(count) { return LMFingerprintCore.generateChallenges(count || 3); }
@@ -122,7 +146,10 @@ const Trace = (() => {
   }
 
   async function analyze(outputs, bank, pinnedDetector) {
-    if (!bank.detector_file) return ModelTraceCore.analyzeGlobalOutputs(outputs, bank);
+    if (!bank.detector_file) {
+      if (typeof ModelTraceCore === "undefined") await PageAssets.legacyTrace();
+      return ModelTraceCore.analyzeGlobalOutputs(outputs, bank);
+    }
     const detector = pinnedDetector || await loadDetector(bank);
     const result = LMFingerprintCore.analyzeSharedOutputs(outputs, bank, detector, { allowPartial: true });
     const familyProbability = typeof result.probability === "number"
@@ -455,12 +482,29 @@ const Trace = (() => {
       </article>`;
   }
 
+  function waitForRetry(signal) {
+    signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", cancel);
+        resolve();
+      }, 2000);
+      function cancel() {
+        clearTimeout(timer);
+        reject(signal.reason);
+      }
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
+  }
+
   async function run(modelId, onProgress, signal) {
     const cfg = Store.api();
     const claimed = (cfg.modelOverride || modelId || "").trim();
     const bank = await loadBank(true);
     if (isTokenReference(claimed)) {
-      const payload = await TokenTrace.run(claimed, cfg, onProgress);
+      if (typeof TokenFingerprintCore === "undefined") await PageAssets.tokenTrace();
+      signal?.throwIfAborted();
+      const payload = await TokenTrace.run(claimed, cfg, onProgress, signal);
       remember(payload, cfg.baseUrl);
       return payload;
     }
@@ -478,9 +522,9 @@ const Trace = (() => {
     const attempts = [];
     const errors = [];
     const target = 3;
-    let requestCount = 0;
+    let requestCount = 0, retried = false;
     const samples = () => attempts.filter(item => item.accepted).map(item => item.parsed_numbers);
-    for (let index = 0; index < challenges.length && outputs.length < target; index += 1) {
+    for (let index = 0; index < challenges.length && requestCount < 6 && outputs.length < target; index += 1) {
       const challenge = challenges[index];
       signal?.throwIfAborted();
       onProgress?.({ index, total: challenges.length, valid: outputs.length, target,
@@ -500,6 +544,8 @@ const Trace = (() => {
           requireComplete: true,
           signal,
           onRequest: () => {
+            signal?.throwIfAborted();
+            if (requestCount >= 6) throw new Error("本轮已达到 6 次请求上限");
             requestCount += 1;
             onProgress?.({ index, total: challenges.length, valid: outputs.length,
               target, state: "请求中", model: requested, samples: samples(), requests: requestCount,
@@ -534,6 +580,16 @@ const Trace = (() => {
         const message = error && error.message ? error.message : "请求失败";
         errors.push("第 " + (index + 1) + " 次：" + message);
         attempts.push({ index: attempts.length, parsed_numbers: 0, minimum_numbers: minimumCount(challenge.expected_count), accepted: false });
+        // A short but valid reply can be resampled. A rejected request is not a short reply.
+        const transient = error?.code !== "billing" && [408, 429, 500, 502, 503, 504].includes(error?.status);
+        if (!transient || retried || requestCount >= 6 || index + 1 === challenges.length) {
+          if (!outputs.length) throw error;
+          break;
+        }
+        retried = true;
+        onProgress?.({ index, total: challenges.length, valid: outputs.length, target,
+          state: "等待重试", status: error.status, samples: samples(), requests: requestCount });
+        await waitForRetry(signal);
       }
     }
     if (!outputs.length) throw new Error(errors[0] || "没有获得可分析的数字序列");

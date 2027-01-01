@@ -960,7 +960,7 @@ const Pages = {
       <time>${UI.esc(row.time || "")}</time>
     </a>`).join("") || `<div class="empty">还没有使用记录</div>`;
     return UI.shell("home", `
-      <section class="hero home-entry"><div class="hero-copy"><span class="entry-kicker">模型能力 · 接口协议 · 行为指纹</span><h1>你买的模型，<br>实际表现对得上吗？</h1><p class="sub">检查 API 的回答与协议表现。先看公开案例，也可以免填密钥，手动检测你正在用的模型。</p><div class="entry-actions"><a class="btn btn-primary" href="relay.html">${UI.icon("target")} 检查我的 API</a><a class="btn btn-ghost" href="examples.html">先看检测案例</a><a class="entry-text-link" href="trace.html?mode=manual">免填密钥，手动检测 →</a></div><p class="entry-footnote">API 检测使用你自己的额度；手动模式可在自己的客户端作答。</p></div>${UI.sponsorCard()}</section>
+      <section class="hero home-entry"><div class="hero-copy"><span class="entry-kicker">模型能力 · 接口协议 · 行为指纹</span><h1>你买的模型，<br>实际表现对得上吗？</h1><p class="sub">检查 API 的回答与协议表现。先看公开案例，也可以免填密钥，手动检测你正在用的模型。</p><div class="entry-actions"><a class="btn btn-primary" href="trace.html">${UI.icon("target")} 模型指纹检测</a><a class="btn btn-ghost" href="relay.html">中转站检测</a></div><div class="home-entry-links"><a class="entry-text-link" href="trace.html?mode=manual">免填密钥，手动检测 →</a><a class="entry-text-link" href="examples.html">查看检测案例 →</a></div><p class="entry-footnote">API 检测使用你自己的额度；手动模式可在自己的客户端作答。</p></div>${UI.sponsorCard()}</section>
       <div id="home-public-overview">${Pages.publicOverview()}</div>
       <section class="home-tools-layout"><div class="home-tools-main"><div class="section-intro"><h2>选择检测工具</h2><a href="guide.html">如何选择 →</a></div>
       ${featureGrid([
@@ -2067,6 +2067,7 @@ const Pages = {
             App.generationQueued = false;
             App.generationProgress = "";
             App.runError = err.message || "请求失败";
+            if (current.usageRun && typeof TestUsage !== "undefined") TestUsage.finish(current.usageRun, "failed");
             paint();
           }
           return;
@@ -2108,6 +2109,7 @@ const Pages = {
           App.paused = true;
           App.rush = false;
           App.runError = err.message || "请求失败";
+          if (current.usageRun && typeof TestUsage !== "undefined") TestUsage.finish(current.usageRun, "failed");
           paint();
         }
       };
@@ -2368,6 +2370,13 @@ function traceProgress(live, modelId) {
       return;
     }
     const token = progress.engine === "one-token";
+    if (progress.state === "等待重试") {
+      title.textContent = "等待重试";
+      info.hidden = false;
+      info.textContent = "接口返回 " + progress.status + "，2 秒后重试一次。";
+      info.setAttribute("aria-live", "polite");
+      return;
+    }
     const requesting = !token && ["连接中", "请求中"].includes(progress.state);
     const connected = progress.state === "请求中";
     const { valid, target } = progress;
@@ -2429,18 +2438,20 @@ Actions["start-trace"] = async (el) => {
   const old = el.innerHTML;
   el.textContent = "检测中…";
   const modelId = Form.get("trace-model", TRACE_DEFAULT_MODEL_ID);
-  let progress;
+  let progress, usageRun;
   try {
     if (live) progress = traceProgress(live, modelId);
     const rewardTask="trace_"+crypto.randomUUID();
-    if (typeof TestUsage !== "undefined") TestUsage.start("trace_api", rewardTask.slice(6));
+    if (typeof TestUsage !== "undefined") usageRun = TestUsage.start("trace_api", rewardTask.slice(6));
     if(typeof MemberRewards!=="undefined")await MemberRewards.begin(rewardTask,"trace",Trace.isTokenReference(Store.api().modelOverride||modelId)?200:3);
     const payload = await Trace.run(modelId, progress?.update, progress?.signal);
     if(typeof MemberRewards!=="undefined"&&payload.used_outputs>0)await MemberRewards.finish(rewardTask);
     if (live) live.innerHTML = "";
     showTraceResult(payload);
+    if (usageRun) TestUsage.finish(usageRun, payload.used_outputs > 0 ? "success" : "failed");
     UI.toast("指纹检测完成");
   } catch (error) {
+    if (usageRun) TestUsage.finish(usageRun, progress?.signal.aborted ? "cancelled" : "failed");
     if (progress?.signal.aborted) {
       live.innerHTML = "";
       UI.toast("已取消本次指纹检测");
@@ -2470,14 +2481,17 @@ Actions["start-basic-probe"] = async (el) => {
   el.disabled = true;
   const old = el.innerHTML;
   el.textContent = "测试中…";
+  let usageRun;
   try {
     const rewardTask="basic_"+crypto.randomUUID();
-    if (typeof TestUsage !== "undefined") TestUsage.start("relay", rewardTask.slice(6));
+    if (typeof TestUsage !== "undefined") usageRun = TestUsage.start("relay", rewardTask.slice(6));
     if(typeof MemberRewards!=="undefined")await MemberRewards.begin(rewardTask,"basic");
-    await Probe.run(Form.get("basic-model", defaultModelId()));
+    const report = await Probe.run(Form.get("basic-model", defaultModelId()));
+    if (usageRun) TestUsage.finish(usageRun, report?.unreachable ? "failed" : "success");
     if(typeof MemberRewards!=="undefined")await MemberRewards.finish(rewardTask);
     UI.toast("基础测试完成");
   } catch (error) {
+    if (usageRun) TestUsage.finish(usageRun, "failed");
     if (error.code !== "billing" && error.code !== "site_queue") throw error;
     if (error.code === "site_queue") {
       Store.saveBasicReport(null);

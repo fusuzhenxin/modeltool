@@ -23,16 +23,35 @@ const TestUsage = (() => {
     return browserId;
   }
 
-  async function start(kind, run) {
+  const pending = new Map();
+  async function report(action, data) {
     try {
-      const body = JSON.stringify({kind, run: run || crypto.randomUUID(), browser: browser(), ...campaign});
-      const send = () => fetch("/api/public/test-usage/start", {
+      const body = JSON.stringify({ ...data, browser: browser() });
+      const send = () => fetch("/api/public/test-usage/" + action, {
         method: "POST", credentials: "same-origin", headers: {"Content-Type":"application/json"}, body, keepalive: true
       });
       const response = await send().catch(() => null);
       if (!response || response.status >= 500) await send();
-    } catch { /* A reporting error must not interrupt the test. */ }
+    } catch { /* Reporting must never interrupt a test. */ }
   }
 
-  return {start};
+  function start(kind, run) {
+    if (!run) {
+      try { run = crypto.randomUUID(); } catch { return null; }
+    }
+    // Serialize only the metrics for a given run. Never wait in the test or result UI.
+    if (!pending.has(run)) {
+      const sent = report("start", {kind, run, ...campaign}).finally(() => pending.delete(run));
+      pending.set(run, sent);
+    }
+    return run;
+  }
+
+  async function finish(run, outcome) {
+    if (!run) return;
+    if (pending.has(run)) await pending.get(run);
+    await report("finish", {run, outcome});
+  }
+
+  return {start, finish};
 })();

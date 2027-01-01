@@ -315,6 +315,25 @@ const Api = {
       ? "所选模型在当前密钥分组下没有可用渠道。上游信息：" : "";
     return (code ? "[" + code + "] " : "") + explanation + cause;
   },
+  accountIssue(result) {
+    if (result?.status === 402) return true;
+    let data = result?.json;
+    if (!data && result?.text) {
+      try { data = JSON.parse(result.text); } catch (_) {
+        for (const line of result.text.split(/\r?\n/)) {
+          if (!line.startsWith('data:')) continue;
+          try {
+            const event = JSON.parse(line.slice(5).trim());
+            if (event?.error && Api.accountIssue({status:200,json:event})) return true;
+          } catch (_) {}
+        }
+      }
+    }
+    const error = data?.error || (result?.status >= 400 ? data || result?.text : null);
+    if (!error) return false;
+    const text = typeof error === "object" ? [error.code, error.type, error.message].join(" ") : String(error);
+    return /余额不足|额度不足|配额不足|余额已用尽|额度已用尽|配额已用尽|欠费|insufficient[_ ](?:quota|balance|funds|credit)|credit balance is too low|not enough (?:credits|quota|balance)|quota (?:is not enough|exhausted)|exceeded your current quota/i.test(text);
+  },
   rejectsParameter(result, parameter) {
     if (![400, 422].includes(result.status)) return false;
     let data = result.json;
@@ -398,7 +417,7 @@ const Api = {
     } catch (err) {
       if (!options.long || options.retried) throw err;
       if (err.streamRejected) return Api.finish(Object.assign({}, options, { noStream: true, retried: true }));
-      if (err.gateway524) return Api.finish(Object.assign({}, options, { quick: true, retried: true }));
+      if (err.gateway524 && options.testKind !== "fingerprint") return Api.finish(Object.assign({}, options, { quick: true, retried: true }));
       if (err.reasoningRejected) return Api.finish(Object.assign({}, options, { noReasoning: true, retried: true }));
       throw err;
     }
@@ -450,15 +469,21 @@ const Api = {
     const scope = options.testKind === "pelican" ? "作品" : options.remaining ? "本次检测" : "当前步骤";
     return prefix + `${scope}预计还需约 ${duration}。`;
   },
-  async queuedReply(response, options = {}) {
+  checkQueue(response) {
     if (response.headers?.get?.("x-modeltool-queue") === "busy") {
       throw Object.assign(new Error("本站检测队列已满，请稍后重试。本次不计入评分。"), {code: "site_queue"});
     }
-    if (response.headers?.get?.("x-modeltool-stream") !== "1") return response;
+  },
+  async queuedReply(response, options = {}) {
+    if (response.headers?.get?.("x-modeltool-stream") !== "1") {
+      Api.checkQueue(response);
+      return response;
+    }
     const result = await Api.readReply(response, false, null, options, true);
     return { ok: result.ok, status: result.status, text: async () => result.text, json: async () => JSON.parse(result.text) };
   },
   async readReply(response, anthropic, onProgress, options = {}, plain = false) {
+    Api.checkQueue(response);
     const framed = response.headers?.get("x-modeltool-stream") === "1";
     const parser = Api.streamReader(onProgress);
     let notice;
@@ -575,35 +600,40 @@ const Api = {
     let data = null;
     try { data = JSON.parse(text); } catch (err) { data = null; }
     if (!response.ok) {
+      const httpError = message => Object.assign(new Error(message), { status: response.status });
       const waited = UI.gatewayWait(response.status, text);
-      if (waited) throw Object.assign(new Error(arguments[0].retried ? "已经重试过一次，对方 Cloudflare 仍未及时收到数据。需要中转站持续回传流式内容，或提供没有这层网关时限的接口地址。" : waited), { gateway524: true });
+      if (waited) throw Object.assign(httpError(arguments[0].retried ? "已经重试过一次，对方 Cloudflare 仍未及时收到数据。需要中转站持续回传流式内容，或提供没有这层网关时限的接口地址。" : waited), { gateway524: true });
       const messageEarly = (data && data.error && (data.error.message || data.error)) || (data && data.message) || text.slice(0, 180) || ("HTTP " + response.status);
+      if (Api.accountIssue({ status: response.status, json: data, text })) {
+        const detail = Api.upstreamErrorDetail(data, apiKey) || "账户余额不足或额度已用尽";
+        throw Object.assign(httpError("接口返回 " + response.status + "：" + detail), { code: "billing" });
+      }
       const rejection = Api.modelRejection(response.status, data, messageEarly);
       if (rejection) throw rejection;
-      if (response.status === 400 && /stream/i.test(String(messageEarly)) && payload.stream) {
-        throw Object.assign(new Error("接口不支持流式输出"), { streamRejected: true });
+      if (response.status === 400 && /\bstream(?:ing)?\b|流式/i.test(String(messageEarly)) && payload.stream) {
+        throw Object.assign(httpError("接口不支持流式输出"), { streamRejected: true });
       }
       if (response.status === 400 && /reasoning/i.test(String(messageEarly)) && payload.reasoning_effort) {
-        throw Object.assign(new Error(String(messageEarly)), { reasoningRejected: true });
+        throw Object.assign(httpError(String(messageEarly)), { reasoningRejected: true });
       }
       const upstreamDetail = Api.upstreamErrorDetail(data, apiKey);
       if ([502, 503, 504].includes(response.status) && upstreamDetail && !text.includes("FUNCTION_INVOCATION_TIMEOUT")) {
-        throw new Error("接口返回 " + response.status + "：" + upstreamDetail);
+        throw httpError("接口返回 " + response.status + "：" + upstreamDetail);
       }
       const stopped = UI.platformStop(response.status, text);
-      if (stopped) throw new Error(stopped);
-      if ([502, 503, 504].includes(response.status)) throw new Error("中转站或转发链路返回 " + response.status + "，可能是上游繁忙、等待超时或连接中断。请稍后手动重试。");
+      if (stopped) throw httpError(stopped);
+      if ([502, 503, 504].includes(response.status)) throw httpError("中转站或转发链路返回 " + response.status + "，可能是上游繁忙、等待超时或连接中断。请稍后手动重试。");
       const message = messageEarly;
       if (String(message).indexOf("1010") >= 0) {
         const local = UI.siteIsLocal() ? "请关掉本机转发窗口后重新双击 start.bat，再测一次。" : "";
-        throw new Error("接口被 Cloudflare 拦截（1010）。" + local + "地址建议写成 https://域名/v1 。");
+        throw httpError("接口被 Cloudflare 拦截（1010）。" + local + "地址建议写成 https://域名/v1 。");
       }
       const wrongRoute = [404, 405].includes(response.status) &&
         !/model|模型|分组|渠道|额度|余额|权限/i.test(String(data?.error?.code || "") + " " + message) &&
         /not found|invalid url|no route|cannot post|method not allowed|unknown (?:route|endpoint)|路径不存在|接口不存在/i.test(message);
       const needsMessages = [400, 401, 422].includes(response.status) &&
         /(?:missing|required|must provide).{0,45}(?:x-api-key|anthropic-version)|(?:x-api-key|anthropic-version).{0,45}(?:missing|required)|use (?:the )?(?:\/v1\/)?messages (?:api|endpoint)/i.test(message);
-      throw Object.assign(new Error("接口返回 " + response.status + "：" + message),
+      throw Object.assign(httpError("接口返回 " + response.status + "：" + message),
         { messagesRequired: !anthropic && (wrongRoute || needsMessages) });
     }
     const content = anthropic

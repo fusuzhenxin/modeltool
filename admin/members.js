@@ -1,6 +1,10 @@
 function memberLoginSource(m){
-  if(!m.linuxsb)return '邮箱注册';
-  return /@(oauth\.linux\.sb|linuxsb\.invalid)$/.test(m.email)?'Linux.SB 注册 · 虚拟邮箱':'邮箱注册 · 已绑定 Linux.SB';
+  const sbRegistered=m.linuxsb&&/@(oauth\.linux\.sb|linuxsb\.invalid)$/.test(m.email);
+  const source=sbRegistered?'Linux.SB 注册 · 虚拟邮箱':m.baipiao_registered?'白嫖社区注册':'邮箱注册';
+  const links=[];
+  if(m.linuxsb&&!sbRegistered)links.push('Linux.SB');
+  if(m.baipiao&&!m.baipiao_registered)links.push('白嫖社区');
+  return links.length?source+' · 已绑定 '+links.join('、'):source;
 }
 /* Member operations, referrals, rewards and the shared live prize preview. */
 const AdminMembers={
@@ -25,13 +29,55 @@ const AdminMembers={
   if(!save){form.querySelector('[type=submit]').hidden=true;return form;}
   form.addEventListener('submit',async e=>{e.preventDefault();e.stopPropagation();const b=form.querySelector('[type=submit]'),error=form.querySelector('.error-box');b.disabled=true;error.textContent='';try{await save(new FormData(form));document.getElementById('editor').close();c.toast('操作已保存');await c.refresh();}catch(e){error.textContent=e.message;}finally{b.disabled=false;}});return form;
  },
- values(f){return Object.fromEntries(['title','description','category','kind','tone','image','instructions'].map(k=>[k,String(f.get(k)||'')]).concat(['cost','stock','per_member_limit','order'].map(k=>[k,Number(f.get(k))]),[['enabled',f.has('enabled')],['codes',String(f.get('codes')||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean)]]));},
+ values(f){
+  const prize=Object.fromEntries(['title','description','category','kind','tone','image','instructions'].map(key=>[key,String(f.get(key)||'')]));
+  for(const key of ['cost','stock','per_member_limit','order'])prize[key]=Number(f.get(key));
+  return {...prize,enabled:f.has('enabled')};
+ },
+ codeEditor(append,required=false){
+  return AdminPrizeCodes.editor({append,required,limit:200,action:'兑换',note:'仅预览本次输入，每次兑换发放一条',receipt:`
+   <div class="mc-orders member-page">
+    <article>
+     <div class="mc-order-main">
+      <h3><span data-prize-name></span> <span class="mc-order-status mc-order-delivered">已发放</span></h3>
+      <div class="mc-delivery"><code data-al-content></code><button type="button" class="mc-link" data-prize-copy>复制</button></div>
+      <p data-prize-instructions></p>
+     </div>
+     <strong>−<span data-prize-cost></span><small>积分</small></strong>
+    </article>
+   </div>`});
+ },
+ bindCodes(form,row){
+  form.querySelector('[data-prize-copy]').addEventListener('click',async ()=>{
+   try{
+    await navigator.clipboard.writeText(form.querySelector('[data-al-content]').textContent);
+    this.context.toast('已复制当前兑换码');
+   }catch{this.context.toast('复制失败，请手动选中兑换码复制',true);}
+  });
+  return AdminPrizeCodes.bind(form,{kind:'kind',available:row?.stock,render(find,field){
+   const value=name=>field(name)?.value.trim()??row?.[name];
+   find('[data-prize-name]').textContent=value('title')||'奖品名称';
+   find('[data-prize-cost]').textContent=Number(value('cost')).toLocaleString('zh-CN');
+   find('[data-prize-instructions]').textContent=value('instructions')||'奖品已发放，请按说明使用。';
+  }});
+ },
  preview(p){return `<div class="am-prize-preview member-page"><div class="am-preview-title"><strong>前台效果预览</strong><span class="chip ${p.enabled?'green':''}">${p.enabled?'将上架':'未上架'}</span></div>${RewardCards.card(p,true)}<h3>兑换说明</h3><p class="am-instructions">${this.esc(p.instructions||'兑换后可在兑换记录查看领取结果。')}</p></div>`;},
  editPrize(row){
   const c=this.context,p=row||{cost:100,stock:0,kind:'code',enabled:false,tone:'blue',per_member_limit:1,order:0};
-  const fields=c.input('title','奖品名称',p.title||'','text','','required maxlength="80"')+c.area('description','奖品介绍',p.description||'','','maxlength="350"')+`<div class="field-row">${c.input('category','分类',p.category||'体验权益','text','','required maxlength="30"')}${c.input('cost','兑换积分',p.cost,'number','','required min="1" max="1000000"')}</div>`+c.select('kind','发放方式',row?[[p.kind,p.kind==='code'?'兑换码自动发放':'人工发放']]:[['code','兑换码自动发放'],['manual','人工发放']],p.kind)+`<div data-prize-codes>${c.area('codes',row?'追加兑换码（可选）':'兑换码（每行一个）','','一次最多 200 个码，每次兑换发放一个；库存自动计算。','maxlength="100200"')}<p class="tabs-note" data-code-count></p></div><div class="field-row"><div data-manual-stock>${c.input('stock','人工发放剩余库存',p.stock,'number','','required min="0" max="100000"')}</div>${c.input('per_member_limit','每人兑换上限',p.per_member_limit,'number','','required min="1" max="100"')}</div>`+c.select('tone','卡片颜色',[['blue','晴空蓝'],['purple','浅紫色'],['orange','暖金色'],['green','薄荷绿']],p.tone)+c.imageField('image','奖品图片（可选）',p.image||'')+c.area('instructions','兑换及使用说明',p.instructions||'','','maxlength="800"')+c.input('order','展示顺序',p.order,'number','数字越小越靠前','required min="-10000" max="10000"')+`<label class="check-field"><input type="checkbox" name="enabled" ${p.enabled?'checked':''}>上架展示</label>`;
-  const form=this.dialog(row?'编辑奖品':'上架奖品',`<div class="am-editor-layout"><div>${fields}</div><aside data-prize-preview>${this.preview(p)}</aside></div>`,f=>c.api('admin/members/prizes'+(row?'/'+row.id:''),row?'PUT':'POST',{...this.values(f),...(row?{version:row.version}:{})}));
-  const update=()=>{const code=form.elements.namedItem('kind').value==='code';form.elements.namedItem('codes').disabled=!code;const v=this.values(new FormData(form));form.querySelector('[data-prize-codes]').hidden=!code;form.querySelector('[data-manual-stock]').hidden=code;form.elements.namedItem('codes').disabled=!code;const count=v.codes.length;form.querySelector('[data-code-count]').textContent=`现有 ${row?.kind==='code'?row.stock:0} 个可用码，本次追加 ${count} 个${count!==new Set(v.codes).size?'（存在重复，请检查）':''}`;form.querySelector('[data-prize-preview]').innerHTML=this.preview({...v,stock:code?(row?.stock||0)+count:v.stock});};form.addEventListener('input',update);form.addEventListener('change',()=>setTimeout(update,0));update();
+  const fields=c.input('title','奖品名称',p.title||'','text','','required maxlength="80"')+c.area('description','奖品介绍',p.description||'','','maxlength="350"')+`<div class="field-row">${c.input('category','分类',p.category||'体验权益','text','','required maxlength="30"')}${c.input('cost','兑换积分',p.cost,'number','','required min="1" max="1000000"')}</div>`+c.select('kind','发放方式',row?[[p.kind,p.kind==='code'?'兑换码自动发放':'人工发放']]:[['code','兑换码自动发放'],['manual','人工发放']],p.kind)+this.codeEditor(!!row)+`<div class="field-row"><div data-manual-stock>${c.input('stock','人工发放剩余库存',p.stock,'number','','required min="0" max="100000"')}</div>${c.input('per_member_limit','每人兑换上限',p.per_member_limit,'number','','required min="1" max="100"')}</div>`+c.select('tone','卡片颜色',[['blue','晴空蓝'],['purple','浅紫色'],['orange','暖金色'],['green','薄荷绿']],p.tone)+c.imageField('image','奖品图片（可选）',p.image||'')+c.area('instructions','兑换及使用说明',p.instructions||'','','maxlength="800"')+c.input('order','展示顺序',p.order,'number','数字越小越靠前','required min="-10000" max="10000"')+`<label class="check-field"><input type="checkbox" name="enabled" ${p.enabled?'checked':''}>上架展示</label>`;
+  const form=this.dialog(row?'编辑奖品':'上架奖品',`<div class="am-editor-layout"><div>${fields}</div><aside data-prize-preview>${this.preview(p)}</aside></div>`,f=>c.api('admin/members/prizes'+(row?'/'+row.id:''),row?'PUT':'POST',{...this.values(f),codes:AdminPrizeCodes.values(f,200),...(row?{version:row.version}:{})}));
+  const validCount=this.bindCodes(form,row);
+  const update=()=>{
+   const automatic=form.elements.namedItem('kind').value==='code';
+   form.querySelector('[data-manual-stock]').hidden=automatic;
+   form.elements.namedItem('stock').disabled=automatic;
+   const prize=this.values(new FormData(form));
+   if(automatic)prize.stock=(row?.stock||0)+validCount();
+   form.querySelector('[data-prize-preview]').innerHTML=this.preview(prize);
+  };
+  form.addEventListener('input',update);
+  form.addEventListener('change',update);
+  update();
  },
  async action(a,id){
   const c=this.context,E=this.esc,row=this.data.prizes.find(p=>p.id===id);
@@ -42,7 +88,12 @@ const AdminMembers={
   if(a==='preview')return this.dialog('奖品预览',`<div class="am-preview-only" data-prize-preview>${this.preview(row)}</div>`,null);
   if(a==='toggle'){const {id:_,used_codes,...spec}=row;await c.api('admin/members/prizes/'+id,'PUT',{...spec,enabled:!row.enabled});return c.refresh();}
   if(a==='delete')return this.dialog('删除奖品',`<p>确认删除「${E(row.title)}」？删除后不再展示和兑换，已产生的订单及发放记录会保留。</p>`,()=>c.api('admin/members/prizes/'+id,'DELETE'),'删除奖品');
-  if(a==='codes'){const form=this.dialog('添加兑换码 · '+row.title,c.area('codes','每行一个兑换码','','最多 200 条，重复码拒绝整个批次；已发放的码不会再次分配。','required maxlength="100200"')+'<p class="tabs-note" data-code-count></p>',f=>c.api('admin/members/prizes/'+id+'/codes','POST',{codes:this.values(f).codes}),'导入兑换码');const count=()=>form.querySelector('[data-code-count]').textContent='已填写 '+this.values(new FormData(form)).codes.length+' 个码 · 当前库存 '+row.stock+' 个';form.addEventListener('input',count);count();return;}
+  if(a==='codes'){
+   const form=this.dialog('添加兑换码 · '+row.title,this.codeEditor(true,true),
+    f=>c.api('admin/members/prizes/'+id+'/codes','POST',{codes:AdminPrizeCodes.values(f,200)}),'导入兑换码');
+   this.bindCodes(form,row);
+   return;
+  }
   if(a==='fulfill')return this.dialog('发放奖品',c.area('delivery','用户可见的领取内容','','填写兑换码、领取说明或物流单号。','required maxlength="1000"'),f=>c.api('admin/members/redemptions/'+id+'/fulfill','POST',{delivery:f.get('delivery')}),'确认发放');
   if(a==='cancel'){const o=this.data.redemptions.find(o=>o.id===id);return this.dialog('取消兑换并退回积分',`<p>确认取消「${E(o.title)}」？将退回 ${o.cost} 积分并恢复库存。</p>`,()=>c.api('admin/members/redemptions/'+id+'/cancel','POST',{}),'取消并退回积分');}
   if(a==='point-codes')return AdminPointCodes.generate(c);
@@ -52,7 +103,7 @@ const AdminMembers={
   }
   if(a==='account'){
    const m=await c.api('admin/members/accounts/'+id);
-   return this.dialog('用户详情与资料',`<div class="notice"><strong>${E(m.email)}</strong><br>${memberLoginSource(m)}${m.linuxsb_name?' · '+E(m.linuxsb_name):''}<br>ID / 邀请码：${E(m.id)}<br>可用积分：${m.balance}<br>邀请人：${E(m.inviter_email)||'自主注册'}<br>注册：${E(this.date(m.created))} · 最近登录：${E(this.date(m.last_login))}</div>`+c.input('name','显示昵称',m.name,'text','','required minlength="2" maxlength="30"')+c.area('bio','个人简介',m.bio,'','maxlength="160"')+`<label class="check-field"><input type="checkbox" name="enabled" ${m.enabled?'checked':''}>启用账号（停用后退出全部会话）</label>`+c.input('reason','修改原因','','text','记录到后台操作日志。','required minlength="2" maxlength="200"'),f=>c.api('admin/members/accounts/'+id,'PUT',{name:f.get('name'),bio:f.get('bio'),enabled:f.has('enabled'),reason:f.get('reason')}));
+   return this.dialog('用户详情与资料',`<div class="notice"><strong>${E(m.email)}</strong><br>${memberLoginSource(m)}${m.linuxsb_name?' · Linux.SB：'+E(m.linuxsb_name):''}${m.baipiao_name?' · 白嫖社区：'+E(m.baipiao_name):''}<br>ID / 邀请码：${E(m.id)}<br>可用积分：${m.balance}<br>邀请人：${E(m.inviter_email)||'自主注册'}<br>注册：${E(this.date(m.created))} · 最近登录：${E(this.date(m.last_login))}</div>`+c.input('name','显示昵称',m.name,'text','','required minlength="2" maxlength="30"')+c.area('bio','个人简介',m.bio,'','maxlength="160"')+`<label class="check-field"><input type="checkbox" name="enabled" ${m.enabled?'checked':''}>启用账号（停用后退出全部会话）</label>`+c.input('reason','修改原因','','text','记录到后台操作日志。','required minlength="2" maxlength="200"'),f=>c.api('admin/members/accounts/'+id,'PUT',{name:f.get('name'),bio:f.get('bio'),enabled:f.has('enabled'),reason:f.get('reason')}));
   }
  }
 };

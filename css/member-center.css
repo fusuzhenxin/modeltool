@@ -18,7 +18,12 @@
 .mc-sb-divider{display:flex;align-items:center;gap:12px;color:var(--mc-muted);font-size:11px;margin:18px 0 14px}
 .mc-sb-divider:before,.mc-sb-divider:after{content:"";flex:1;height:1px;background:var(--mc-line)}
 .mc-btn.mc-sb-btn{min-height:44px;gap:10px;border:1px solid var(--mc-line);background:var(--mc-surface);color:var(--ink);font-size:13px}
-.mc-sb-login .mc-sb-btn{width:100%}
+.mc-forum-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mc-forum-options .mc-sb-btn{width:100%;min-width:0;padding:9px 10px;flex-wrap:wrap;gap:6px 9px}
+.mc-forum-options .mc-sb-btn:focus-visible{outline:2px solid var(--mc-blue);outline-offset:3px}
+.mc-sb-badge{object-fit:contain;border-radius:6px}
+.mc-sb-profile>div{min-width:0;flex:1 1 220px}
+@media(max-width:380px){.mc-forum-options{gap:8px}.mc-forum-options .mc-sb-btn{padding:8px 4px;gap:6px;font-size:12px}}
 .mc-btn.mc-sb-btn:not(:disabled):hover{border-color:var(--mc-blue);color:var(--mc-blue);background:var(--blue-soft)}
 .mc-btn.mc-sb-btn:disabled{opacity:1;cursor:not-allowed;color:var(--mc-muted)}
 .mc-sb-btn small{font-size:10px;padding:3px 6px;border-radius:6px;background:var(--bg)}

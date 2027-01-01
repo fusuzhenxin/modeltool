@@ -296,6 +296,11 @@ class ObservationCache:
             window = self.window
             if key in self.entries:
                 return self.entries[key]
+            # Details carry the resolved filter IDs even if the list used default filters.
+            if model and test:
+                for view in self.entries.values():
+                    if (view["selected_model"], view["selected_test"]) == key:
+                        return view
             pending = self.pending.get(key)
             if pending is None:
                 self.pending[key] = work = Future()
@@ -385,6 +390,25 @@ def _observation_window(db, at):
     for stats in groups.values():
         stats["timing"] = timing_summary(stats)
     return at, start, dates, sites, groups, tests, options, models
+
+
+def public_summary(observation):
+    """Project list rows without mutating the snapshot reused for station details."""
+    rows = []
+    for item in observation["stations"]:
+        row = {k: v for k, v in item.items() if k not in ("history", "calendar", "days")}
+        row["timing"] = {k: v for k, v in item["timing"].items() if k != "points"}
+        row["quality"] = {}
+        for kind in ("protocol", "ability", "identity"):
+            bucket = item["quality"][kind]
+            chip = {k: v for k, v in bucket.items() if k not in ("scores", "evidence")}
+            # A single cohort has a visible score in the collapsed list.
+            if len(bucket["scores"]) == 1:
+                chip["scores"] = [{"latest": bucket["scores"][0]["latest"]}]
+            row["quality"][kind] = chip
+        row["details_pending"] = True
+        rows.append(row)
+    return {**observation, "stations": rows}
 
 
 def snapshot(db, model="", test="", at=None, *, window=None):

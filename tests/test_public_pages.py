@@ -224,7 +224,7 @@ class PublicPagesTests(unittest.TestCase):
             payload = re.search(r'id="stability-data">(.*?)</script>', html).group(1)
             self.assertNotIn("<", payload)
             self.assertNotIn("secret-key-cipher", payload)
-            self.assertEqual(json.loads(payload), self.client.get("/api/public/stability").json())
+            self.assertEqual(json.loads(payload), self.client.get("/api/public/stability?summary=true").json())
             self.assertEqual(compute.call_count, 1)
             self.client.get("/api/public/stability?model=test-model")
             self.assertEqual(compute.call_count, 2)

@@ -12,7 +12,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Query, Request, Response
 from pydantic import Field, field_validator
 
-from . import mailing, ad_analytics, advertising, linuxsb
+from . import mailing, ad_analytics, advertising, linuxsb, baipiao
 from .core import TZ, digest, ident, now
 from .models import StrictModel, web_url
 
@@ -152,8 +152,8 @@ class Codes(StrictModel):
     @field_validator('codes')
     @classmethod
     def nonempty(cls, values):
-        if any(not s.strip() or len(s) > 500 or any(ord(c) < 32 for c in s) for s in values):
-            raise ValueError('兑换码不能为空、换行或超过 500 字符')
+        if any(not s.strip() or len(s) > 2000 or any(ord(c) < 32 for c in s) for s in values):
+            raise ValueError('每个兑换码须为 1～2000 字符的单行内容')
         values = [s.strip() for s in values]
         if len(set(values)) != len(values):
             raise ValueError('本次导入包含重复兑换码')
@@ -452,7 +452,20 @@ def register(app, db, admin_session, mail_sender=None):
                             samesite='strict', max_age=30*86400, path='/')
         return csrf
 
-    linuxsb_enabled = linuxsb.register(app, db, session, require_active, create_member, issue_session, source_address, COOKIE)
+    sb_login = linuxsb.register(app, db, session, require_active, create_member, issue_session, source_address, COOKIE)
+    bp_login = baipiao.register(app, db, session, require_active, create_member, issue_session, source_address, COOKIE)
+
+    app.add_api_route(baipiao.CALLBACK, bp_login.callback, methods=['GET'], name='baipiao_callback')
+
+    @app.get(linuxsb.CALLBACK)
+    def linuxsb_callback(request: Request):
+        # Only a local Baipiao flow has this path-scoped browser cookie. Each handler
+        # still verifies the stored provider, redirect URI, state and issuer itself.
+        state = request.query_params.get('state', '')
+        if (bp_login.callback_path == linuxsb.CALLBACK and bp_login.enabled(request)
+                and bp_login.cookie_prefix + state in request.cookies):
+            return bp_login.callback(request)
+        return sb_login.callback(request)
 
     @app.post('/api/member/verify')
     def verify(spec: Verify, request: Request, response: Response):
@@ -496,7 +509,8 @@ def register(app, db, admin_session, mail_sender=None):
     @app.get('/api/member/catalog')
     def catalog(request: Request):
         with db.connect() as con:
-            return {'prizes':prizes(con), 'rules':rules(con), 'linuxsb':linuxsb_enabled(request)}
+            return {'prizes':prizes(con), 'rules':rules(con), 'linuxsb':sb_login.enabled(request),
+                    'baipiao':bp_login.enabled(request)}
 
     @app.get('/api/member/center')
     def center(member=Depends(session)):
@@ -519,7 +533,9 @@ def register(app, db, admin_session, mail_sender=None):
                 (member['member_id'],kind+':'+today.isoformat()+':%')).fetchone()[0] for kind in ('ad','test','invite')}
             profile_done=bool(con.execute('SELECT 1 FROM member_ledger WHERE member_id=? AND event_key=?',(member['member_id'],'profile')).fetchone())
             linked = con.execute('SELECT nickname,picture FROM member_linuxsb WHERE member_id=?', (member['member_id'],)).fetchone()
-        return {'linuxsb':dict(linked) if linked else None, 'member':account(row), 'ledger':ledger, 'redemptions':orders, 'earned':totals[0], 'spent':totals[1],
+            bp = con.execute('SELECT nickname,picture FROM member_baipiao WHERE member_id=?', (member['member_id'],)).fetchone()
+        return {'linuxsb':dict(linked) if linked else None, 'baipiao':dict(bp) if bp else None,
+                'member':account(row), 'ledger':ledger, 'redemptions':orders, 'earned':totals[0], 'spent':totals[1],
                 'profile':{'name':row['name'],'bio':profile[0] if profile else ''}, 'profile_rewarded':profile_done,
                 'invite_code':member['member_id'],'invitations':invitations,'invite_total':invite_total[0],'invite_earned':invite_total[1],
                 'progress':progress,
@@ -789,7 +805,7 @@ def register(app, db, admin_session, mail_sender=None):
                  page: int=Query(default=1,ge=1,le=100000), page_size: int=Query(default=20,ge=1,le=100), member_id: str=Query(default='',max_length=64), user=Depends(admin_session)):
         with db.connect() as con:
             queries={
-                'members':('SELECT a.id,a.email,a.name,a.balance,a.enabled,a.created,a.last_login,EXISTS(SELECT 1 FROM member_linuxsb l WHERE l.member_id=a.id) linuxsb,COALESCE(p.bio,\'\') bio FROM member_accounts a LEFT JOIN member_profiles p ON p.member_id=a.id', "a.email||' '||a.name", 'a.id'),
+                'members':('SELECT a.id,a.email,a.name,a.balance,a.enabled,a.created,a.last_login,EXISTS(SELECT 1 FROM member_linuxsb l WHERE l.member_id=a.id) linuxsb,b.member_id IS NOT NULL baipiao,b.registered baipiao_registered,COALESCE(p.bio,\'\') bio FROM member_accounts a LEFT JOIN member_profiles p ON p.member_id=a.id LEFT JOIN member_baipiao b ON b.member_id=a.id', "a.email||' '||a.name", 'a.id'),
                 'redemptions':('SELECT r.id,r.member_id,r.prize_id,r.title,r.cost,r.status,r.created,a.email FROM member_redemptions r JOIN member_accounts a ON a.id=r.member_id', "a.email||' '||r.title||' '||r.id",'r.member_id'),
                 'ledger':('SELECT l.*,a.email FROM member_ledger l JOIN member_accounts a ON a.id=l.member_id',"a.email||' '||l.reason",'l.member_id'),
                 'invitations':('SELECT i.*,a.email inviter_email,b.email invitee_email FROM member_invites i JOIN member_accounts a ON a.id=i.inviter_id JOIN member_accounts b ON b.id=i.invitee_id',"a.email||' '||b.email",'i.inviter_id')}
@@ -817,7 +833,9 @@ def register(app, db, admin_session, mail_sender=None):
             profile=con.execute('SELECT bio FROM member_profiles WHERE member_id=?',(key,)).fetchone()
             inviter=con.execute('SELECT a.email FROM member_invites i JOIN member_accounts a ON a.id=i.inviter_id WHERE i.invitee_id=?',(key,)).fetchone()
             linked = con.execute('SELECT nickname FROM member_linuxsb WHERE member_id=?', (key,)).fetchone()
-            return dict(row)|{'linuxsb':bool(linked), 'linuxsb_name':linked[0] if linked else '', 'bio':profile[0] if profile else '', 'inviter_email':inviter[0] if inviter else '',
+            bp = con.execute('SELECT nickname,registered FROM member_baipiao WHERE member_id=?', (key,)).fetchone()
+            return dict(row)|{'baipiao':bool(bp), 'baipiao_name':bp['nickname'] if bp else '',
+                              'baipiao_registered':bool(bp and bp['registered']), 'linuxsb':bool(linked), 'linuxsb_name':linked[0] if linked else '', 'bio':profile[0] if profile else '', 'inviter_email':inviter[0] if inviter else '',
                 'invite_code':key,'ledger':[dict(r) for r in con.execute('SELECT * FROM member_ledger WHERE member_id=? ORDER BY created DESC LIMIT 20',(key,))]}
 
     @app.put('/api/admin/members/accounts/{key}')

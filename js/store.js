@@ -537,6 +537,8 @@ const Store = (() => {
     if (!item) return null;
     item.cursor = item.items.length;
     item.status = "done";
+    if (item.usageRun && typeof TestUsage !== "undefined")
+      TestUsage.finish(item.usageRun, item.pelicanMode && !item.html ? "failed" : "success");
     item.finishedAt = Engine.now();
     if(item.source==="live"&&typeof MemberRewards!=="undefined")MemberRewards.finish(id);
     if (item.pelicanMode) {
@@ -555,6 +557,7 @@ const Store = (() => {
     const item = task(id);
     if (!item || item.status !== "running") return;
     item.status = "stopped";
+    if (item.usageRun && typeof TestUsage !== "undefined") TestUsage.finish(item.usageRun, "cancelled");
     touchRecent(item.kind);
     save(id);
   }

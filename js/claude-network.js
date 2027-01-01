@@ -200,9 +200,10 @@ const ClaudeNetwork = (() => {
   function saveHistory() {
     try { const a=analyze(); localStorage.setItem("modeltool-claude-network-history",JSON.stringify([{time:state.completedAt,warnings:a.warnings,unknown:a.unknown},...history()].slice(0,5))); } catch (_) {}
   }
+  let usageRun;
   async function run(options={}) {
     if (state.running) return;
-    if (typeof TestUsage !== "undefined") TestUsage.start("claude");
+    if (typeof TestUsage !== "undefined") usageRun=TestUsage.start("claude");
     controller?.abort();
     const mine=++generation;
     controller=new AbortController();
@@ -277,12 +278,14 @@ const ClaudeNetwork = (() => {
     });
     await Promise.all(Object.values(tasks));
     if (mine!==generation) return;
+    if (usageRun) TestUsage.finish(usageRun,Object.values(state.probes).some(p=>p.status==="ok")?"success":"failed");
     state.running=false;state.completedAt=new Date().toISOString();await updateBaseline();if(mine!==generation)return;saveHistory();paint();
     if (typeof document!=="undefined") document.getElementById("cn-completion")?.focus({preventScroll:true});
     return safeReport();
   }
   function cancel() {
     if (!state.running) return;
+    if (usageRun) TestUsage.finish(usageRun,"cancelled");
     ++generation;controller?.abort();state.running=false;state.completedAt=new Date().toISOString();
     for (const record of Object.values(state.probes)) if (["pending","running"].includes(record.status)) { record.status="cancelled";record.error="检测已取消"; }
     paint();

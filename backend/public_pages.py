@@ -206,11 +206,11 @@ def render(db, template, path, query, observations=None):
             pieces.append(f'<li><a href="{escape(link(station=s["domain"]))}">{escape(s["name"])}</a> — {escape(s["domain"])}</li>')
         pieces.append('</ul>')
     if query.get("view") == "stability" and path == "relays.html" and not selected:
-        from .stability import snapshot
+        from .stability import public_summary, snapshot
         read = observations.get if observations is not None else snapshot
         observation = read(db, str(query.get("model", ""))[:150], str(query.get("test", ""))[:64])
         # Keep this outside #app: the initial page paint replaces the crawlable preview.
-        payload = json.dumps(observation, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        payload = json.dumps(public_summary(observation), ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         template = template.replace("</head>", '<script type="application/json" id="stability-data">' + payload + '</script></head>')
         test_label = next((t["label"] for t in observation["tests"] if t["id"] == observation["selected_test"]), "暂无有效样本")
         pieces.append('<h2>近 7 天抽样观察</h2><p>' + escape(f'{observation["start"]} 至 {observation["end"]}（北京时间） · {observation["selected_model"]} · {test_label}') + '</p><ul>')

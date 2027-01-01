@@ -137,6 +137,10 @@ const RelayStability = {
     }, true);
     const description = document.querySelector('.page-seo');
     if (description) description.hidden = true;
+    root.addEventListener('toggle', event => {
+      const card = event.target;
+      if (card.open && card.matches('.stability-station-details')) RelayStability.loadDetail(card);
+    }, true);
     root.addEventListener('submit', (event) => {
       if (!event.target.matches('[data-stability-form]')) return;
       event.preventDefault();
@@ -161,6 +165,10 @@ const RelayStability = {
     });
     root.addEventListener('click', (event) => {
       if (RelayStability.pickerClick(event, root)) return;
+      if (event.target.closest('[data-detail-retry]')) {
+        RelayStability.loadDetail(event.target.closest('.stability-station-details'));
+        return;
+      }
       if (event.target.closest('[data-stability-retry]')) RelayStability.load(root, new URLSearchParams(location.search));
       const cell = event.target.closest('[data-stability-cell]');
       if (cell) cell.closest('article').querySelector('[data-stability-cell-detail]').textContent = cell.title;
@@ -200,6 +208,55 @@ const RelayStability = {
     root.innerHTML = html;
     if (['model', 'test', 'sort'].includes(picker)) root.querySelector('[name="' + picker + '"]')?.closest('[data-stability-picker]')?.querySelector('[role="combobox"]')?.focus();
   },
+  detailCache: new WeakMap(),
+  async loadDetail(card) {
+    const slot = card.querySelector('[data-detail-slot]');
+    if (!slot || slot.getAttribute('aria-busy') === 'true') return;
+    const data = RelayStability.data;
+    const station = card.closest('[data-relay-id]')?.dataset.relayId;
+    const row = data?.stations.find(r => r.station.id === station);
+    if (!row) return;
+    slot.setAttribute('aria-busy', 'true');
+    slot.textContent = '正在加载该站的检测记录…';
+    let pending = RelayStability.detailCache.get(row);
+    if (!pending) {
+      const params = new URLSearchParams({ station, model: data.selected_model, test: data.selected_test });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      pending = fetch('/api/public/stability/detail?' + params, {signal: controller.signal, cache: 'no-store'})
+        .then(async response => {
+          if (!response.ok) throw new Error('Unavailable');
+          const detail = await response.json();
+          if (detail.row?.station?.id !== station || detail.model !== data.selected_model ||
+              detail.test !== data.selected_test || !Array.isArray(detail.row.history)) throw new Error('Invalid detail');
+          return detail;
+        }).finally(() => clearTimeout(timer));
+      RelayStability.detailCache.set(row, pending);
+    }
+    try {
+      const detail = await pending;
+      if (!slot.isConnected || data !== RelayStability.data) return;
+      slot.outerHTML = RelayStability.detailBody(detail.row, detail.generated_at);
+    } catch {
+      if (RelayStability.detailCache.get(row) === pending) RelayStability.detailCache.delete(row);
+      if (!slot.isConnected || data !== RelayStability.data) return;
+      slot.removeAttribute('aria-busy');
+      slot.innerHTML = '明细暂时无法加载。<button class="btn btn-ghost btn-sm" data-detail-retry>重新加载</button>';
+    }
+  },
+  detailBody(row, now) {
+    const esc = UI.esc, a = RelayStability.assess(row, now), missing = RelayStability.missing(row), timing = row.timing || {};
+    const href = `relays.html?station=${encodeURIComponent(row.station.domain)}`;
+    const why = !row.eligible ? row.ineligible_reasons.map(esc).join('；') : '达到基本采样门槛，但仍不等于全天在线率。';
+    const legend = '<div class="stability-legend"><span><i class="good"></i>完成</span><span><i class="bad"></i>失败</span><span><i class="warn"></i>有成功也有失败</span><span><i class="uncertain"></i>原因未记录</span><span><i class="skipped"></i>配置等问题，不计失败</span><span><i class="unobserved"></i>未测，不能判断</span></div>';
+    return `<div class="stability-detail-body"><div class="stability-detail-intro"><p class="stability-evidence">${esc(a.evidence)}${missing.length ? ` ${missing.join('、')}记录不足，暂不能判断夜间稳定性。` : ''}</p><a data-relay-click="profile" href="${esc(href)}">查看站点档案 ↗</a></div>
+      ${RelayStability.metrics(row)}
+      ${RelayStability.qualityDetails(row, now)}
+      <div class="stability-card-evidence"><section><h3>哪天、哪个时段出过问题</h3>${RelayStability.calendar(row)}${legend}<p class="stability-cell-detail" data-stability-cell-detail aria-live="polite">点击色块，查看该时段实际发生了什么。</p></section><section><h3>整轮检测耗时 <small>非首字响应速度</small></h3><div class="stability-timing-numbers"><span>通常 <b>${esc(RelayStability.duration(timing.median_ms))}</b></span><span>最慢 <b>${esc(RelayStability.duration(timing.max_ms))}</b></span></div>${RelayStability.sparkline(row)}</section></div>
+      <div class="stability-last-events"><div><span>最近明确接口失败</span><strong>${row.last_failure ? esc(RelayStability.time(row.last_failure)) : '记录中未发现'}</strong></div><div><span>失败后再次完成</span><strong>${row.last_recovery ? esc(RelayStability.time(row.last_recovery)) : '暂无对应记录'}</strong></div></div>
+      ${RelayStability.records(row)}
+      <details class="stability-record-details"><summary>查看检测经过与统计依据</summary><p>${row.completed} 次完成 / ${row.failed} 次明确接口失败；任务完成率 ${RelayStability.percent(row)}。覆盖 ${row.covered_days}/7 天，共 ${row.samples} 次有效样本。</p><p>另有 ${row.excluded.local} 次本地停止/预算限制、${row.excluded.configuration} 次鉴权/配置问题、${row.excluded.unknown} 次失败未记录详细原因、${row.excluded.billing || 0} 次余额不足/额度用尽未进入完成率（均不计接口失败）。当前排队或运行中 ${row.pending} 次。</p><p>最近连败 ${row.failure_streak} 次，窗口内最长连续失败 ${row.max_failure_streak || 0} 次；失败后完成 ${row.recoveries} 次。</p><p>${a.stale ? '最近有效记录已超过 24 小时，无法确认当前状态。' : ''}${why}</p></details></div>`;
+  },
   async load(root, query) {
     if (root.querySelectorAll) RelayStability.closePickers(root);
     RelayStability.controller?.abort();
@@ -207,6 +264,7 @@ const RelayStability = {
     RelayStability.controller = controller;
     const params = new URLSearchParams();
     for (const key of ['model', 'test']) if (query.get(key)) params.set(key, query.get(key));
+    params.set('summary', 'true');
     root.setAttribute('aria-busy', 'true');
     root.innerHTML = '<div class="panel stability-loading" role="status">正在读取近 7 天的检测记录…</div>';
     const timer = setTimeout(() => controller.abort(), 15000);
@@ -421,28 +479,19 @@ const RelayStability = {
     return `<svg class="stability-sparkline" viewBox="0 0 320 86" role="img" aria-label="最近完成任务的整轮耗时趋势，纵轴从零开始"><title>只连接最近 ${points.length} 次完成记录，不代表空白时段的表现</title><path d="M28 17H300 M28 61H300" class="stability-chart-grid"/><text x="24" y="64" text-anchor="end">0</text><text x="24" y="20" text-anchor="end">${Math.round(highest / 1000)}</text><polyline points="${line}" class="stability-chart-line"/>${dots}<text x="28" y="81">${esc(RelayStability.time(start))}</text><text x="300" y="81" text-anchor="end">${esc(RelayStability.time(end))}</text></svg>`;
   },
   row(row, now = Date.now() / 1000) {
-    const esc = UI.esc, a = RelayStability.assess(row, now), missing = RelayStability.missing(row), timing = row.timing || {};
-    const href = `relays.html?station=${encodeURIComponent(row.station.domain)}`;
+    const esc = UI.esc, a = RelayStability.assess(row, now), timing = row.timing || {};
     const causes = Object.entries(row.diagnostic_types || row.failure_types || {}).filter(([code]) => code !== 'manual').map(([code, n]) => {
       const account = ['billing', 'internal', 'manual', 'group'].includes(code);
       const configuration = ['unrecorded', 'unknown', 'configuration', 'auth', 'model', 'parameters', 'response_limit', 'output_limit_required', 'output_exhausted'].includes(code) || (/^http_4[0-9]{2}$/.test(code) && code !== 'http_429');
       const style = account || configuration && !['unrecorded', 'unknown'].includes(code) ? 'stability-account-tag' : configuration ? 'stability-uncertain-tag' : 'stability-issue-tag';
       return `<span class="${style}">${esc(RelayStability.cause(code))} × ${n}</span>`;
     }).join('');
-    const why = !row.eligible ? row.ineligible_reasons.map(esc).join('；') : '达到基本采样门槛，但仍不等于全天在线率。';
     const badge = row.failed ? ['warn', row.last_outcome === 'failed' ? '接口失败' : '失败后测通'] : row.excluded.unknown ? ['uncertain', '原因未记录'] : (timing.slow_count || 0) ? ['warn', '耗时波动'] : row.excluded.billing && !row.samples ? ['unobserved', '账户额度不足'] : a.stale ? ['unobserved', '待复测'] : row.eligible ? ['good', '采样内完成'] : ['unobserved', '待观察'];
-    const legend = '<div class="stability-legend"><span><i class="good"></i>完成</span><span><i class="bad"></i>失败</span><span><i class="warn"></i>有成功也有失败</span><span><i class="uncertain"></i>原因未记录</span><span><i class="skipped"></i>配置等问题，不计失败</span><span><i class="unobserved"></i>未测，不能判断</span></div>';
     return `<article class="stability-station-card ${a.tone}" ${row.station.id ? `data-relay-id="${esc(row.station.id)}" data-relay-placement="${row.eligible ? 'stability_ranked' : 'stability_observing'}"` : ''}><details class="stability-station-details">
       <summary class="stability-compact-summary" data-relay-click="details"><span class="stability-compact-site">${RelayStability.stationMark(row.station)}<span><span class="stability-site-title"><strong class="stability-site-name">${esc(row.station.name)}</strong>${RelayStability.stationVisit(row.station)}</span><span class="stability-domain">${esc(row.station.domain)}</span></span></span>
       <span class="stability-compact-status"><span class="stability-tags"><span class="stability-state-badge ${badge[0]}"><i aria-hidden="true"></i>${badge[1]}</span>${causes}${(row.excluded.unknown && !row.diagnostic_types?.unrecorded) ? `<span class="stability-uncertain-tag">${row.excluded.unknown} 次原因未记录</span>` : ''}</span><span class="stability-card-conclusion"><strong>${a.title}</strong></span></span>
       ${RelayStability.qualitySummary(row)}
       <span class="stability-compact-timing"><b>${esc(RelayStability.duration(timing.median_ms))}</b><small>最慢 ${esc(RelayStability.duration(timing.max_ms))}</small></span><span class="stability-recency"><strong>${esc(RelayStability.time(row.last_sample))}</strong><small>${esc(RelayStability.age(row.last_sample, now))}</small></span><span class="stability-detail-toggle"><span class="stability-show-label">详情</span><span class="stability-hide-label">收起</span><span class="stability-chevron" aria-hidden="true">⌄</span></span></summary>
-      <div class="stability-detail-body"><div class="stability-detail-intro"><p class="stability-evidence">${esc(a.evidence)}${missing.length ? ` ${missing.join('、')}记录不足，暂不能判断夜间稳定性。` : ''}</p><a data-relay-click="profile" href="${esc(href)}">查看站点档案 ↗</a></div>
-      ${RelayStability.metrics(row)}
-      ${RelayStability.qualityDetails(row, now)}
-      <div class="stability-card-evidence"><section><h3>哪天、哪个时段出过问题</h3>${RelayStability.calendar(row)}${legend}<p class="stability-cell-detail" data-stability-cell-detail aria-live="polite">点击色块，查看该时段实际发生了什么。</p></section><section><h3>整轮检测耗时 <small>非首字响应速度</small></h3><div class="stability-timing-numbers"><span>通常 <b>${esc(RelayStability.duration(timing.median_ms))}</b></span><span>最慢 <b>${esc(RelayStability.duration(timing.max_ms))}</b></span></div>${RelayStability.sparkline(row)}</section></div>
-      <div class="stability-last-events"><div><span>最近明确接口失败</span><strong>${row.last_failure ? esc(RelayStability.time(row.last_failure)) : '记录中未发现'}</strong></div><div><span>失败后再次完成</span><strong>${row.last_recovery ? esc(RelayStability.time(row.last_recovery)) : '暂无对应记录'}</strong></div></div>
-      ${RelayStability.records(row)}
-      <details class="stability-record-details"><summary>查看检测经过与统计依据</summary><p>${row.completed} 次完成 / ${row.failed} 次明确接口失败；任务完成率 ${RelayStability.percent(row)}。覆盖 ${row.covered_days}/7 天，共 ${row.samples} 次有效样本。</p><p>另有 ${row.excluded.local} 次本地停止/预算限制、${row.excluded.configuration} 次鉴权/配置问题、${row.excluded.unknown} 次失败未记录详细原因、${row.excluded.billing || 0} 次余额不足/额度用尽未进入完成率（均不计接口失败）。当前排队或运行中 ${row.pending} 次。</p><p>最近连败 ${row.failure_streak} 次，窗口内最长连续失败 ${row.max_failure_streak || 0} 次；失败后完成 ${row.recoveries} 次。</p><p>${a.stale ? '最近有效记录已超过 24 小时，无法确认当前状态。' : ''}${why}</p></details></div></details></article>`;
+      ${row.details_pending ? '<div data-detail-slot class="stability-detail-body" role="status">展开后加载站点明细</div>' : RelayStability.detailBody(row, now)}</details></article>`;
   }
 };

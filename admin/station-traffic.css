@@ -52,3 +52,19 @@
 .relay-metrics-totals strong{font-size:24px}
 .relay-metrics-chart{padding-inline:15px;gap:2px}
 }
+
+.relay-metrics:has(.usage-health) .card { margin-bottom:0 }
+.usage-health { display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:18px }
+.usage-health .card-head { min-height:72px;padding-block:14px }
+.usage-health [data-usage-queues] .card { height:100% }
+.usage-outcome .card-body {display:grid;gap:10px;font-size:13px}
+.usage-outcome strong {font-size:34px;letter-spacing:-.04em;color:#3659ce}
+.usage-outcome p {margin:0;line-height:1.8;font-size:12px;color:var(--muted)}
+.usage-health + .card td {white-space:nowrap;font-variant-numeric:tabular-nums}
+.usage-health + .card td:last-child {font-weight:650;color:#3659ce}
+@media(max-width:850px){.usage-health{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+  .relay-metrics .usage-totals {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .usage-totals section {padding:12px 8px;gap:5px}
+  .usage-totals strong {font-size:clamp(16px,4.5vw,22px);overflow-wrap:anywhere}
+}

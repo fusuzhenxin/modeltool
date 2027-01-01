@@ -42,7 +42,7 @@ class LinuxSBTests(unittest.TestCase):
         self.bad = ''
         self.exchanges = 0
         self.client_class = httpx.Client
-        mocked = patch('backend.linuxsb.httpx.Client', side_effect=self.transport)
+        mocked = patch('backend.member_oidc.httpx.Client', side_effect=self.transport)
         mocked.start()
         self.addCleanup(mocked.stop)
 

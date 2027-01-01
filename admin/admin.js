@@ -433,7 +433,7 @@ const Admin = (() => {
         return;
       }
       if (page === "test-usage") {
-        shell(AdminTestUsage.render(data, esc));
+        shell(AdminTestUsage.render(data, esc, queueCard));
         AdminTestUsage.mount(app, loadPage);
         return;
       }
@@ -813,6 +813,25 @@ const Admin = (() => {
   window.addEventListener("hashchange", route);
   function schedulePoll() {
     clearTimeout(pollTimer);
+    if (state.user && state.route === "test-usage") {
+      const monitor = app.querySelector("[data-usage-queues]");
+      if (!monitor) return;
+      const ticket = state.ticket;
+      pollTimer = setTimeout(async () => {
+        if (!monitor.isConnected || ticket !== state.ticket) return;
+        if (!document.hidden) {
+          try {
+            const snapshot = await api("admin/test-usage/queues");
+            if (monitor.isConnected && ticket === state.ticket) monitor.innerHTML = queueCard(snapshot);
+          } catch {
+            const label = monitor.querySelector(".card-head span");
+            if (label) label.textContent = "更新失败，显示上次数据";
+          }
+        }
+        if (monitor.isConnected && ticket === state.ticket) schedulePoll();
+      }, 8000);
+      return;
+    }
     if (!state.user || !["jobs", "dashboard"].includes(state.route)) return;
     pollTimer = setTimeout(() => {
       if (editor.open || state.selected.size || state.bulkBusy || document.hidden || ["INPUT", "SELECT"].includes(document.activeElement.tagName)) schedulePoll();

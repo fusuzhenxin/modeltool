@@ -2350,7 +2350,14 @@ html[data-theme="dark"] .relay-directory-form input, html[data-theme="dark"] .re
 .home-entry .hero-copy { max-width: 760px; }
 .home-entry h1 { line-height: 1.3; }
 .entry-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.home-entry .entry-actions { margin-top: 22px; }
+.home-entry .entry-actions { margin-top: 18px; }
+.home-entry-links { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 4px; font-size: 13px; }
+.home-entry-links a:last-child { color: var(--ink-2); }
+.home-entry-links a:hover { text-decoration: underline; }
+@media (max-width: 480px) {
+  .home-entry .entry-actions .btn { flex: 1 1 auto; padding-inline: 10px; }
+  .home-entry-links { gap: 0 12px; justify-content: space-between; }
+}
 .entry-text-link { padding: 9px 0; font-weight: 650; }
 .entry-footnote { margin: 12px 0 0; font-size: 12px; color: var(--ink-2); }
 .entry-invite { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 24px; margin: 0 0 22px; border: 1px solid var(--blue-line); border-radius: var(--radius); background: var(--blue-soft); }

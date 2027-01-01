@@ -19,7 +19,7 @@ function client() {
     navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
     QR: { matrix: (link) => { qrLinks.push(link); return [[true, false], [false, true]]; } }
   });
-  for (const file of ["report-quality", "data", "ui", "relay-public", "relay-directory", "site-report", "poster"]) {
+  for (const file of ["report-quality", "data", "ui", "relay-public", "relay-directory", "site-report", "poster", "poster-render"]) {
     vm.runInContext(fs.readFileSync(path.join(root, "js", file + ".js"), "utf8"), page);
   }
   vm.runInContext("UI.shell = (_, body) => body; UI.toast = () => {}; Poster.logo = async () => null;", page);
@@ -27,6 +27,25 @@ function client() {
   vm.runInContext(source.slice(source.indexOf("function relayLevel("), source.indexOf("const Pages =")), page);
   return { page, poster: vm.runInContext("Poster", page), texts, copied, qrLinks, canvas };
 }
+
+test("同时生成海报共用资源，二维码下载失败后只重载失败的脚本", async () => {
+  const requests = [], ctx = vm.createContext({Poster: {}, document: {
+    createElement: () => ({remove() {}}), head: {appendChild: s => requests.push(s)}
+  }});
+  const assets = vm.runInContext(fs.readFileSync(path.join(root, "js/page-assets.js"), "utf8") + "\nPageAssets", ctx);
+  const first = Promise.allSettled([assets.poster(), assets.poster()]);
+  assert.equal(requests.length, 2);
+  ctx.Poster.drawRelay = () => {};
+  requests.find(s => s.src.includes("poster-render")).onload();
+  requests.find(s => s.src.includes("qr.js")).onerror();
+  assert.deepEqual((await first).map(r => r.status), ["rejected", "rejected"]);
+  const next = assets.poster();
+  assert.equal(requests.length, 3);
+  assert.match(requests[2].src, /qr\.js/);
+  ctx.QR = {};
+  requests[2].onload();
+  await next;
+});
 
 function sample(extra = {}) {
   return {
@@ -115,7 +134,8 @@ test("公开报告接入分享按钮和隔离预览新标签页链接，缺少�
 
 test("页面正确加载分享依赖；后台分享遵循已公开状态且作品预览使用后台权限接口", () => {
   const html = fs.readFileSync(path.join(root, "relays.html"), "utf8");
-  assert.ok(html.indexOf('src="js/qr.js"') < html.indexOf('src="js/poster.js'));
+  assert.doesNotMatch(html, /src="js\/(?:qr|poster-render)\.js/);
+  assert.match(html, /src="js\/page-assets\.js/);
   assert.ok(html.indexOf('src="js/poster.js') < html.indexOf('src="js/pages.js'));
   const admin = fs.readFileSync(path.join(root, "admin/admin.js"), "utf8");
   assert.match(admin, /const shareEntry = r.status === "published"/);

@@ -289,7 +289,6 @@ def create_app(data_dir=None, *, member_mail_sender=None):
 
     @app.get("/api/admin/dashboard")
     def dashboard(user=Depends(session)):
-        from chat_stream import GENERAL, CYCLING
         with db.connect() as con:
             usage = dict(con.execute("SELECT COUNT(*) AS calls,COALESCE(SUM(tokens),0) AS tokens,COALESCE(SUM(CASE WHEN actual=0 THEN 1 ELSE 0 END),0) AS estimated_calls FROM usage WHERE day=?", (day(),)).fetchone())
             counts = {r["status"]: r["count"] for r in con.execute("""SELECT status,count(*) AS count FROM (
@@ -301,7 +300,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
             audit = [dict(r) for r in con.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 20")]
             report_counts = {state: count for state, count in con.execute(
                 "SELECT json_extract(data,'$.status'),count(*) FROM report_summaries GROUP BY json_extract(data,'$.status')")}
-        queues = {"general": GENERAL.snapshot(), "cycling": CYCLING.snapshot()}
+        queues = test_usage.queues()
         return {"queues": queues, "day": day(), "usage": usage, "jobs": counts, "stations": len(db.list("stations")), "reports": {state: report_counts.get(state, 0) for state in ("draft", "published", "rejected")}, "settings": db.get("settings", "site"), "worker": {"online": bool(worker and now() - worker[0] < 100), "heartbeat": worker[0] if worker else None}, "recent_jobs": list_jobs(6), "audit": audit}
 
     @app.get("/api/admin/settings")
@@ -730,10 +729,22 @@ def create_app(data_dir=None, *, member_mail_sender=None):
         return daily_reports(db, public_date(date), station.strip().lower(), page)
 
     @app.get("/api/public/stability")
-    def public_stability(model: str = "", test: str = ""):
+    def public_stability(model: str = "", test: str = "", summary: bool = False):
         if len(model) > 150 or len(test) > 64:
             raise HTTPException(422, "筛选条件过长")
-        return observations.get(db, model, test)
+        from .stability import public_summary
+        view = observations.get(db, model, test)
+        return public_summary(view) if summary else view
+
+    @app.get("/api/public/stability/detail")
+    def station_observation(station: str = Query(min_length=1, max_length=128),
+                            model: str = Query(max_length=150), test: str = Query(max_length=64)):
+        view = observations.get(db, model, test)
+        if view["selected_model"] == model and view["selected_test"] == test:
+            for row in view["stations"]:
+                if row["station"]["id"] == station:
+                    return {"row": row, "generated_at": view["generated_at"], "model": model, "test": test}
+        raise HTTPException(404, "当前筛选下没有此站点的记录")
 
     @app.get("/api/health")
     def health():
@@ -793,7 +804,7 @@ def create_app(data_dir=None, *, member_mail_sender=None):
     @app.get("/admin/{path:path}", include_in_schema=False)
     def admin(path: str = ""):
         name = path or "index.html"
-        if name not in ("index.html", "admin.css", "admin.js", "test-usage.js", "share-stats.js", "share-stats.css", "select.js", "models.js", "keys.js", "schedules.js", "executions.js", "bulk.js", "ads.js", "ad-ops.js", "ad-analytics.js", "sponsors.js", "applications.js", "mail.js", "station-traffic.js", "station-traffic.css", "announcements.js", "announcements.css", "members.js", "members.css", "point-codes.js", "point-codes.css", "lottery.js", "lottery.css"):
+        if name not in ("index.html", "admin.css", "admin.js", "test-usage.js", "share-stats.js", "share-stats.css", "select.js", "models.js", "keys.js", "schedules.js", "executions.js", "bulk.js", "ads.js", "ad-ops.js", "ad-analytics.js", "sponsors.js", "applications.js", "mail.js", "station-traffic.js", "station-traffic.css", "announcements.js", "announcements.css", "members.js", "members.css", "prize-codes.js", "point-codes.js", "point-codes.css", "lottery.js", "lottery.css"):
             raise HTTPException(404)
         return FileResponse(ROOT / "admin" / name)
 

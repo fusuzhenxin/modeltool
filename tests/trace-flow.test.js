@@ -309,6 +309,43 @@ test("指纹 API 按目录适配，或在首次 404 明确给出同型号时纠�
   }
 });
 
+test("鉴权、额度和参数错误立即停止，临时失败只重试一次，保留有效短答补采", async () => {
+  const c = client(Array.from({length:6}, () => ({prompt:"fixed", expected_count:330})));
+  c.context.location = { protocol:"https:", origin:"https://fixture.invalid" };
+  Object.assign(c.context.UI, {gatewayWait: code => code === 524 ? "超时" : "", platformStop: () => ""});
+  const files = c.context.fetch, waits = [];
+  let calls, reply;
+  // Warm the detector first so its storage timeouts are independent of retry timing.
+  await c.Trace.loadBank();
+  await c.Trace.analyze([{text: answer(), expected_count:330}], bank);
+  c.context.setTimeout = (fn, ms) => { waits.push(ms); return setTimeout(fn, 0); };
+  c.context.fetch = async (url, options) => url.endsWith("/api/chat") ? reply(++calls) : files(url);
+  const failure = (status, code) => new Response(JSON.stringify({error:{code, message:"fixture"}}), {status});
+  const ok = content => new Response(JSON.stringify({choices:[{message:{content}}]}));
+  const run = (...args) => c.Trace.run(bank.models[0].id, ...args);
+  for (const [status, code, expected] of [
+    [400, "bad_input", 1], [401, "invalid_key", 1], [403, "denied", 1], [524, "timeout", 1],
+    [429, "insufficient_quota", 1], [429, "rate_limit_exceeded", 2], [503, "busy", 2]
+  ]) {
+    calls = waits.length = 0;
+    reply = () => failure(status, code);
+    await assert.rejects(run(), err => err.status === status);
+    assert.equal(calls, expected, code);
+    assert.deepEqual(waits, expected === 2 ? [2000] : []);
+  }
+  calls = 0;
+  reply = n => n === 1 ? failure(502, "busy") : ok(n === 2 ? "1,2" : answer(n));
+  assert.equal((await run()).used_outputs, 3);
+  assert.equal(calls, 5);
+  calls = 0;
+  reply = () => failure(503, "busy");
+  const controller = new AbortController();
+  await assert.rejects(run(p => {
+    if (p.state === "等待重试") queueMicrotask(() => controller.abort());
+  }, controller.signal), {name: "AbortError"});
+  assert.equal(calls, 1);
+});
+
 test("三份回答启用前四候选重排及对应校准，部分回答保留初排且无概率", async () => {
   const core = vm.runInNewContext(fs.readFileSync(path.join(root, "js/vendor/lm-fingerprint-core.js"), "utf8") +
     "\nLMFingerprintCore", { TextDecoder, atob });

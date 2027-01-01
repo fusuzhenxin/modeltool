@@ -31,6 +31,30 @@ class UsageTests(unittest.TestCase):
     def detail(self, **params):
         return self.admin.get("/api/admin/test-usage", params=params).json()
 
+    def test_outcome_owner_resumed_run_and_admin_queues(self):
+        url = "/api/public/test-usage/finish"
+        data = {key: self.event[key] for key in ("browser", "run")}
+        self.assertEqual(self.send(), 200)
+        self.assertEqual(self.client.post(url, json=dict(data, outcome="other")).status_code, 422)
+        self.assertEqual(self.client.post(url, json=dict(data, outcome="failed"),
+                         headers={"Origin": "https://example.org"}).status_code, 403)
+        self.client.post(url, json=dict(data, outcome="success", browser=str(uuid4())))
+        self.assertEqual(sum(self.detail()["outcomes"].values()), 0)
+        self.client.post(url, json=dict(data, outcome="failed"))
+        self.assertEqual(self.detail()["outcomes"]["failed"], 1)
+        for outcome in ("success", "success", "failed"):
+            self.assertEqual(self.client.post(url, json=dict(data, outcome=outcome)).status_code, 200)
+        for outcome in ("cancelled", "failed", None):
+            run = str(uuid4())
+            self.send(run=run)
+            if outcome:
+                self.client.post(url, json=dict(data, run=run, outcome=outcome))
+        detail = self.detail()
+        self.assertEqual(detail["outcomes"], {"success": 1, "failed": 1, "cancelled": 1})
+        self.assertEqual(detail["overall"]["runs"], 4)
+        self.assertEqual(self.client.get("/api/admin/test-usage/queues").status_code, 401)
+        self.assertEqual(set(self.admin.get("/api/admin/test-usage/queues").json()), {"general", "cycling"})
+
     def test_concurrent_delivery_and_day_boundary(self):
         with patch("backend.test_usage.now", return_value=1797263999):  # 23:59:59 Beijing
             with ThreadPoolExecutor(3) as pool:
@@ -43,6 +67,10 @@ class UsageTests(unittest.TestCase):
             self.assertEqual(self.admin.get("/api/admin/test-usage/fingerprint").json(), {"total": 1, "today_runs": 1})
         with patch("backend.test_usage.now", return_value=1797264000):
             self.assertEqual(self.send(), 200)
+            self.client.post("/api/public/test-usage/finish", json=dict(run=self.event["run"],
+                             browser=self.event["browser"], outcome="success"))
+            self.assertEqual(self.detail(day=before["day"])["outcomes"]["success"], 1)
+            self.assertEqual(self.detail()["outcomes"]["success"], 0)
             self.assertEqual(self.detail()["today_runs"], 0)
             self.assertEqual(self.admin.get("/api/admin/test-usage/fingerprint").json(), {"total": 1, "today_runs": 0})
             self.assertEqual(self.send(run=str(uuid4()), kind="trace_api"), 200)

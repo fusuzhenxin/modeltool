@@ -18,11 +18,14 @@ const TokenTrace = (() => {
     return bankPromise;
   }
   async function call(cfg, model, cellId, extraBody, maxTokens, remaining) {
+    cfg.signal?.throwIfAborted();
     // Fixed protocol: never silently remove temperature, change prompts, or inherit the task output cap.
     const payload = { model, temperature: 1, max_tokens: maxTokens, stream: false,
       messages: [{ role: "system", content: TokenFingerprintCore.getSystemPrompt(cellId) },
         { role: "user", content: TokenFingerprintCore.pickParaphrase(cellId) }], ...extraBody };
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    cfg.signal?.addEventListener("abort", cancel, { once: true });
     let timer;
     const onAdmission = phase => {
       clearTimeout(timer);
@@ -39,18 +42,24 @@ const TokenTrace = (() => {
       try { data = JSON.parse(text); } catch (_) { throw new Error("指纹接口未返回有效 JSON，已停止采样"); }
       if (!response.ok) {
         // Do not persist upstream bodies, which can contain credentials.
+        if (Api.accountIssue({status: response.status, json: data})) {
+          throw Object.assign(new Error("账户余额不足或额度已用尽，已停止采样"), {code: "billing"});
+        }
         throw Object.assign(new Error("指纹采样请求失败（HTTP " + response.status + "）"), { status: response.status });
       }
       if (data.error) throw new Error("指纹接口返回错误，已停止采样");
       return Api.messageText(data.choices?.[0]?.message?.content || "").trim();
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      cfg.signal?.removeEventListener("abort", cancel);
+    }
   }
-  async function run(model, cfg, onProgress) {
+  async function run(model, cfg, onProgress, signal) {
     const refId = referenceId(model);
     if (!refId) throw new Error("此模型版本尚无参考指纹");
     const baseUrl = Api.endpoint(cfg.baseUrl, cfg.protocol);
     if (Api.isAnthropic(baseUrl)) throw new Error("其他模型的参考比对需要 OpenAI 兼容接口，请使用对应的 /v1 地址");
-    cfg = { ...cfg, baseUrl };
+    cfg = { ...cfg, baseUrl, signal };
     const bank = await loadBank();
     const core = TokenFingerprintCore;
     const cells = core.CELL_PRIORITY_ORDER.slice(0, 8);

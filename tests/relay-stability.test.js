@@ -196,12 +196,37 @@ test('独立读取聚合接口、不下载报告，失败可重试且不回退�
   const requests = [], c = client(async (url, options) => { requests.push([url, options]); return { ok: false }; }), r = root();
   await c.load(r, new URLSearchParams('model=m&test=t&q=private'));
   assert.equal(requests.length, 1);
-  assert.equal(requests[0][0], '/api/public/stability?model=m&test=t');
+  assert.equal(requests[0][0], '/api/public/stability?model=m&test=t&summary=true');
   assert.equal(requests[0][1].cache, 'no-store');
   assert.ok(r.innerHTML.includes('数据暂时无法加载'));
   assert.ok(r.innerHTML.includes('data-stability-retry'));
   assert.equal(c.data, null);
 });
+test('展开按站加载，失败可重试，多次展开共享结果，不串用其他筛选', async () => {
+  const full = {...row(), history: []};
+  full.station.id = 'a';
+  const list = data([{...full, details_pending: true}]);
+  const requests = [];
+  const c = client(async url => {
+    requests.push(url);
+    return {ok: true, json: async () => ({row: full, model: requests.length === 1 ? 'wrong' : 'm', test: 'test', generated_at:list.generated_at})};
+  });
+  c.paint(root(), list, new URLSearchParams());
+  assert.equal(requests.length, 0);
+  const card = slot => ({querySelector: () => slot, closest: () => ({dataset:{relayId:'a'}})});
+  const slot = () => ({...root(), getAttribute() {return null;}});
+  const a = slot(), b = slot(), d = slot();
+  await c.loadDetail(card(a));
+  assert.match(a.innerHTML, /data-detail-retry/);
+  await Promise.all([c.loadDetail(card(a)), c.loadDetail(card(b))]);
+  assert.match(a.outerHTML, /stability-metrics/);
+  assert.equal(a.outerHTML, b.outerHTML);
+  await c.loadDetail(card(d));
+  assert.equal(d.outerHTML, a.outerHTML);
+  assert.equal(requests.length, 2);
+  assert.match(requests[0], /detail\?station=a&model=m&test=test$/);
+});
+
 test('较旧请求不能覆盖较新筛选结果', async () => {
   const pending = [], c = client(() => new Promise(resolve => pending.push(resolve))), r = root();
   const first = c.load(r, new URLSearchParams('model=old'));

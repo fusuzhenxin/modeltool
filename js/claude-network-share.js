@@ -42,6 +42,7 @@ const ClaudeNetworkShare = (()=>{
   }
   async function poster(report,{format="portrait",theme="light",base=location.href}={}) {
     const r=normalize(report),a=r.assessment;
+    if (typeof QR === "undefined" && typeof PageAssets !== "undefined") await PageAssets.qr();
     const canvas=document.createElement("canvas");canvas.width=1080;canvas.height=format==="square"?1080:1440;
     const ctx=canvas.getContext("2d");if(!ctx)throw new Error("当前浏览器不支持图片生成");
     const dark=theme==="dark",palette={bg:dark?"#11161e":"#f4f6f9",card:dark?"#1d2430":"#ffffff",ink:dark?"#edf1f7":"#20252c",muted:dark?"#a3afbf":"#748090",line:dark?"#313c4c":"#e6ebf0",soft:dark?"#242d3b":"#f5f7fa",blue:"#4b63ff",pass:"#268564",warn:"#ad772b",danger:"#b9504a"};

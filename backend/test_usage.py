@@ -1,6 +1,7 @@
 """Counts interactive test starts in Beijing time."""
 from datetime import date, datetime, timedelta
 from uuid import UUID
+from typing import Literal
 
 from fastapi import Depends, HTTPException, Request
 from pydantic import Field
@@ -30,6 +31,17 @@ class Start(StrictModel):
     article: str = Field(default="", pattern=r"^[a-zA-Z0-9_-]{0,48}$")
 
 
+class Outcome(StrictModel):
+    run: UUID
+    browser: UUID
+    outcome: Literal["success", "failed", "cancelled"]
+
+
+def queues():
+    from chat_stream import GENERAL, CYCLING
+    return {"general": GENERAL.snapshot(), "cycling": CYCLING.snapshot()}
+
+
 def beijing_day():
     return datetime.fromtimestamp(now(), TZ).date().isoformat()
 
@@ -43,6 +55,9 @@ def register(app, db, session):
             CREATE TABLE IF NOT EXISTS public_test_runs(
                 run TEXT PRIMARY KEY, day TEXT NOT NULL, person TEXT NOT NULL, kind TEXT NOT NULL,
                 source TEXT NOT NULL, article TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS public_test_results(
+                run TEXT PRIMARY KEY REFERENCES public_test_runs(run) ON DELETE CASCADE,
+                owner TEXT NOT NULL, outcome TEXT);
             CREATE INDEX IF NOT EXISTS public_test_by_person ON public_test_runs(day,person);
             CREATE INDEX IF NOT EXISTS public_test_by_kind ON public_test_runs(day,kind,person);
         """)
@@ -72,6 +87,7 @@ def register(app, db, session):
             raise HTTPException(422, "未知测试项目")
         day = beijing_day()
         guest = visitor_hash(db, f"usage:{day}:browser:{spec.browser}")
+        owner = visitor_hash(db, f"result:{spec.run}:{spec.browser}")
         with db.connect(write=True) as con:
             person = guest
             token = request.cookies.get(COOKIE)
@@ -85,10 +101,26 @@ def register(app, db, session):
             inserted = con.execute("INSERT OR IGNORE INTO public_test_runs VALUES(?,?,?,?,?,?)",
                 (str(spec.run), day, person, spec.kind, spec.source, spec.article)).rowcount
             if inserted:
+                con.execute("INSERT INTO public_test_results(run,owner) VALUES(?,?)", (str(spec.run), owner))
                 con.execute("UPDATE public_test_meta SET total=total+1 WHERE id=1")
                 con.execute("""INSERT INTO public_test_days VALUES(?,1)
                     ON CONFLICT(day) DO UPDATE SET runs=runs+1""", (day,))
         return {"ok": True}
+
+    @app.post("/api/public/test-usage/finish")
+    def finish(spec: Outcome, request: Request):
+        same_origin(request)
+        owner = visitor_hash(db, f"result:{spec.run}:{spec.browser}")
+        # A paused task can resume with the same run ID. Count it once, even across days.
+        with db.connect(write=True) as con:
+            con.execute("""UPDATE public_test_results SET outcome=? WHERE run=? AND owner=?
+                AND (outcome IS NULL OR (outcome='failed' AND ?!='failed'))""",
+                (spec.outcome, str(spec.run), owner, spec.outcome))
+        return {"ok": True}
+
+    @app.get("/api/admin/test-usage/queues")
+    def live_queues(_=Depends(session)):
+        return queues()
 
     def summary(con, today):
         return dict(con.execute("""SELECT started,total,
@@ -113,8 +145,14 @@ def register(app, db, session):
             result["today_people"] = con.execute(
                 "SELECT COUNT(DISTINCT person) FROM public_test_runs WHERE day=?", (today,)).fetchone()[0]
             overall = dict(con.execute(f"SELECT {count} FROM public_test_runs WHERE day=?", (selected,)).fetchone())
-            by_kind = {r["kind"]: dict(r) for r in con.execute(
-                f"SELECT kind,{count} FROM public_test_runs WHERE day=? GROUP BY kind", (selected,))}
+            by_kind = {r["kind"]: dict(r) for r in con.execute(f"""
+                SELECT kind,{count}, COUNT(outcome) FILTER(WHERE outcome='success') AS success,
+                    COUNT(outcome) FILTER(WHERE outcome='failed') AS failed,
+                    COUNT(outcome) FILTER(WHERE outcome='cancelled') AS cancelled
+                FROM public_test_runs LEFT JOIN public_test_results USING(run)
+                WHERE day=? GROUP BY kind""", (selected,))}
+            result["outcomes"] = {name: sum(row[name] for row in by_kind.values())
+                                  for name in ("success", "failed", "cancelled")}
             totals = dict(con.execute("SELECT kind,runs FROM public_test_kind_totals"))
             result["api_total"] = sum(totals.get(kind, 0) for kind in API_KINDS)
             result["day_api_runs"] = sum(row["runs"] for kind, row in by_kind.items() if kind in API_KINDS)
@@ -127,6 +165,6 @@ def register(app, db, session):
                 trend.append(days.get(key, {"day": key, "runs": 0, "people": 0}))
             sources = [dict(r) for r in con.execute(f"""SELECT source,article,{count} FROM public_test_runs
                 WHERE day=? GROUP BY source,article ORDER BY runs DESC,source,article""", (selected,))]
-        return {**result, "today": today, "day": selected, "overall": overall, "sources": sources, "trend": trend,
-                "kinds": [{"kind": k, "label": label, **by_kind.get(k, {"runs": 0, "people": 0})}
+        return {**result, "queues": queues(), "today": today, "day": selected, "overall": overall, "sources": sources, "trend": trend,
+                "kinds": [{"kind": k, "label": label, "success": 0, "failed": 0, "cancelled": 0, **by_kind.get(k, {"runs": 0, "people": 0})}
                           for k, label in KINDS.items()]}

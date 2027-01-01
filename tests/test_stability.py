@@ -219,6 +219,29 @@ class StabilityTests(unittest.TestCase):
         for raw in ('{}', 'null', '[]', 'invalid', '{"kind":"bad"}', '{"kind":"site_candy","count":true}'):
             self.assertIsNone(configuration(raw))
 
+    def test_lazy_details_reuse_snapshot_and_respect_visibility_and_filters(self):
+        self.site("b")
+        self.site("secret", visible=False)
+        for station in ("a", "b", "secret"):
+            self.job(station)
+        url = "/api/public/stability"
+        with patch("backend.stability.now", return_value=AT), patch("backend.stability.snapshot", wraps=snapshot) as compute:
+            summary = self.client.get(url, params={"summary": True}).json()
+            self.assertEqual(len(summary["stations"]), 2)
+            for item in summary["stations"]:
+                self.assertTrue(item["details_pending"])
+                self.assertFalse({"history", "calendar", "days"} & item.keys())
+                self.assertNotIn("records", item["quality"])
+                self.assertNotIn("points", item["timing"])
+            params = dict(station="a", model=summary["selected_model"], test=summary["selected_test"])
+            detail = self.client.get(url + "/detail", params=params).json()
+            full = self.client.get(url).json()
+            self.assertEqual(compute.call_count, 1)
+            self.assertEqual(detail["row"], next(r for r in full["stations"] if r["station"]["id"] == "a"))
+            self.assertEqual(len(detail["row"]["history"]), 1)
+            for invalid in (dict(station="secret"), dict(test="missing"), dict(model="other")):
+                self.assertEqual(self.client.get(url + "/detail", params=params | invalid).status_code, 404)
+
     def test_public_endpoint_is_read_only_bounded_and_never_loads_full_reports(self):
         self.site("a", logo="/media/0123456789abcdef01234567.webp", website_url="https://console.example/join?invite=abc")
         self.site("secret", visible=False, name="private-station", models=["private-model"])
